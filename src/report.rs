@@ -17,6 +17,7 @@ pub fn quantile(sorted: &[u64], q: f64) -> u64 {
 
 #[derive(Debug, Default, Clone)]
 pub struct Group {
+    pub group: String,
     pub provider: String,
     pub model: String,
     pub calls: u64,
@@ -69,15 +70,18 @@ pub struct Report {
     pub total_calls: u64,
     pub total_cost_pico: u128,
     pub unpriced_models: Vec<String>,
+    /// True when calls carried a `--group-by` label; adds a group column to every output.
+    pub grouped: bool,
 }
 
 impl Report {
     pub fn build(calls: &[LlmCall], prices: &PriceTable) -> Report {
-        let mut map: BTreeMap<(String, String), Group> = BTreeMap::new();
+        let mut map: BTreeMap<(String, String, String), Group> = BTreeMap::new();
         for c in calls {
             let g = map
-                .entry((c.provider.clone(), c.model.clone()))
+                .entry((c.group.clone(), c.provider.clone(), c.model.clone()))
                 .or_insert_with(|| Group {
+                    group: c.group.clone(),
                     provider: c.provider.clone(),
                     model: c.model.clone(),
                     cost_pico: Some(0),
@@ -107,6 +111,7 @@ impl Report {
         }
         let mut r = Report {
             total_calls: calls.len() as u64,
+            grouped: calls.iter().any(|c| !c.group.is_empty()),
             ..Report::default()
         };
         for (_, mut g) in map {
@@ -115,7 +120,11 @@ impl Report {
             g.decode_rates_milli.sort_unstable();
             match g.cost_pico {
                 Some(c) => r.total_cost_pico += c,
-                None => r.unpriced_models.push(g.model.clone()),
+                None => {
+                    if !r.unpriced_models.contains(&g.model) {
+                        r.unpriced_models.push(g.model.clone())
+                    }
+                }
             }
             r.groups.push(g);
         }
@@ -132,7 +141,7 @@ impl Report {
             .groups
             .iter()
             .map(|g| {
-                json!({
+                let mut v = json!({
                     "provider": g.provider,
                     "model": g.model,
                     "calls": g.calls,
@@ -154,7 +163,11 @@ impl Report {
                     })),
                     "decode_tokens_per_s_p50": (!g.decode_rates_milli.is_empty())
                         .then(|| quantile(&g.decode_rates_milli, 0.5) as f64 / 1000.0),
-                })
+                });
+                if self.grouped {
+                    v["group"] = json!(g.group);
+                }
+                v
             })
             .collect();
         json!({
@@ -166,11 +179,16 @@ impl Report {
     }
 
     pub fn to_csv(&self) -> String {
-        let mut s = String::from(
+        let mut s = String::from(if self.grouped { "group," } else { "" });
+        s.push_str(
             "provider,model,calls,errors,input,output,cache_read,cache_write,reasoning,cache_hit_ratio,cost_usd,p50_ms,p95_ms,p99_ms,ttfc_p95_ms\n",
         );
         let ms = |ns: u64| format!("{:.3}", ns as f64 / 1e6);
         for g in &self.groups {
+            if self.grouped {
+                s.push_str(&csv_field(&g.group));
+                s.push(',');
+            }
             s.push_str(&format!(
                 "{},{},{},{},{},{},{},{},{},{:.4},{},{},{},{},{}\n",
                 csv_field(&g.provider),
@@ -194,7 +212,11 @@ impl Report {
     }
 
     pub fn to_table(&self) -> String {
-        let mut s = format!(
+        let mut s = String::new();
+        if self.grouped {
+            s.push_str(&format!("{:<22} ", "group"));
+        }
+        s.push_str(&format!(
             "{:<28} {:>6} {:>12} {:>12} {:>7} {:>14} {:>9} {:>9} {:>9}\n",
             "model",
             "calls",
@@ -205,9 +227,12 @@ impl Report {
             "p50_ms",
             "p95_ms",
             "ttfc_p95"
-        );
+        ));
         let ms = |ns: u64| format!("{:.1}", ns as f64 / 1e6);
         for g in &self.groups {
+            if self.grouped {
+                s.push_str(&format!("{:<22} ", truncate(&g.group, 22)));
+            }
             s.push_str(&format!(
                 "{:<28} {:>6} {:>12} {:>12} {:>6.1}% {:>14} {:>9} {:>9} {:>9}\n",
                 truncate(&g.model, 28),

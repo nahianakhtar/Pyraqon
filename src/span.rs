@@ -61,6 +61,8 @@ pub struct LlmCall {
     pub duration_ns: u64,
     pub ttfc_ns: Option<u64>,
     pub error: bool,
+    /// Value of the `--group-by` attribute, or empty when not grouping.
+    pub group: String,
 }
 
 fn first<'a>(a: &'a HashMap<String, AttrVal>, keys: &[&str]) -> Option<&'a AttrVal> {
@@ -120,10 +122,41 @@ impl RawSpan {
             duration_ns: self.end_ns.saturating_sub(self.start_ns),
             ttfc_ns,
             error: self.error,
+            group: String::new(),
         })
     }
 }
 
 pub fn calls_from_spans(spans: &[RawSpan]) -> Vec<LlmCall> {
-    spans.iter().filter_map(RawSpan::to_call).collect()
+    calls_from_spans_grouped(spans, None)
+}
+
+/// Label used for calls that do not carry the grouping attribute, so grouped rows
+/// always add up to the ungrouped total.
+pub const NO_GROUP: &str = "(none)";
+
+/// Like [`calls_from_spans`], tagging each call with the value of `group_by`.
+/// `span.name` groups by span name; any other key is read from span attributes.
+pub fn calls_from_spans_grouped(spans: &[RawSpan], group_by: Option<&str>) -> Vec<LlmCall> {
+    spans
+        .iter()
+        .filter_map(|s| {
+            let mut c = s.to_call()?;
+            if let Some(key) = group_by {
+                let label = if key == "span.name" {
+                    Some(s.name.clone()).filter(|n| !n.is_empty())
+                } else {
+                    s.attrs.get(key).and_then(|v| match v {
+                        AttrVal::Str(x) => Some(x.clone()),
+                        AttrVal::Int(i) => Some(i.to_string()),
+                        AttrVal::Double(d) => Some(d.to_string()),
+                        AttrVal::Bool(b) => Some(b.to_string()),
+                        AttrVal::Other => None,
+                    })
+                };
+                c.group = label.unwrap_or_else(|| NO_GROUP.to_string());
+            }
+            Some(c)
+        })
+        .collect()
 }

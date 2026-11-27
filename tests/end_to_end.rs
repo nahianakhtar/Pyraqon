@@ -105,6 +105,7 @@ fn sums_over_many_calls_do_not_drift() {
         duration_ns: 1,
         ttfc_ns: None,
         error: false,
+        group: String::new(),
     };
     let calls = vec![call; 100_000];
     let r = Report::build(&calls, &prices);
@@ -168,7 +169,7 @@ fn cli_budget_gates_set_exit_codes() {
     assert!(help.status.success());
     assert!(String::from_utf8_lossy(&help.stdout).contains("USAGE"));
     let ver = bin().arg("--version").output().unwrap();
-    assert!(String::from_utf8_lossy(&ver.stdout).starts_with("llmprof 0.1.1"));
+    assert!(String::from_utf8_lossy(&ver.stdout).starts_with("llmprof 0.2.0"));
 
     let bad = bin().args(["report", t, "--bogus"]).output().unwrap();
     assert_eq!(bad.status.code(), Some(1));
@@ -219,4 +220,89 @@ fn receiver_accepts_protobuf_and_json_then_reports() {
     assert_eq!(v["total_calls"], 4);
     assert_eq!(v["total_cost_usd"], "0.043000");
     assert!(http(&addr, b"GET /nope HTTP/1.1\r\n\r\n").starts_with("HTTP/1.1 404"));
+}
+
+fn tagged_doc() -> String {
+    let span = |name: &str, feature: Option<&str>, input: u64, output: u64| {
+        let mut attrs = vec![
+            r#"{"key":"gen_ai.request.model","value":{"stringValue":"acme-large"}}"#.to_string(),
+            format!(r#"{{"key":"gen_ai.usage.input_tokens","value":{{"intValue":"{input}"}}}}"#),
+            format!(r#"{{"key":"gen_ai.usage.output_tokens","value":{{"intValue":"{output}"}}}}"#),
+        ];
+        if let Some(f) = feature {
+            attrs.push(format!(
+                r#"{{"key":"app.feature","value":{{"stringValue":"{f}"}}}}"#
+            ));
+        }
+        format!(
+            r#"{{"name":"{name}","startTimeUnixNano":"0","endTimeUnixNano":"1000000","attributes":[{}]}}"#,
+            attrs.join(",")
+        )
+    };
+    format!(
+        r#"{{"resourceSpans":[{{"scopeSpans":[{{"spans":[{},{},{}]}}]}}]}}"#,
+        span("chat summarize", Some("summarize"), 1_000_000, 0),
+        span("chat search", Some("search"), 0, 100_000),
+        span("chat other", None, 2_000_000, 0)
+    )
+}
+
+#[test]
+fn group_by_splits_cost_and_rows_sum_to_total() {
+    let prices = PriceTable::parse(PRICES).unwrap();
+    let doc = tagged_doc();
+    let plain = Report::build(&llmprof::calls_from_bytes(doc.as_bytes()).unwrap(), &prices);
+    let grouped = Report::build(
+        &llmprof::calls_from_bytes_grouped(doc.as_bytes(), Some("app.feature")).unwrap(),
+        &prices,
+    );
+    assert!(!plain.grouped);
+    assert!(grouped.grouped);
+    assert_eq!(plain.groups.len(), 1);
+    let cost = |label: &str| {
+        grouped
+            .groups
+            .iter()
+            .find(|g| g.group == label)
+            .and_then(|g| g.cost_pico)
+            .unwrap()
+    };
+    // 1M input at $3, 100k output at $15 per million tokens, 2M input at $3.
+    assert_eq!(llmprof::money::format_usd(cost("summarize")), "3.000000");
+    assert_eq!(llmprof::money::format_usd(cost("search")), "1.500000");
+    assert_eq!(llmprof::money::format_usd(cost("(none)")), "6.000000");
+    assert_eq!(grouped.total_cost_pico, plain.total_cost_pico);
+    assert!(grouped.to_csv().starts_with("group,provider,model,"));
+    assert_eq!(grouped.to_json()["groups"][0]["group"], "(none)");
+    assert!(plain.to_json()["groups"][0].get("group").is_none());
+
+    let by_name = llmprof::calls_from_bytes_grouped(doc.as_bytes(), Some("span.name")).unwrap();
+    assert_eq!(by_name[0].group, "chat summarize");
+}
+
+#[test]
+fn cli_group_by_flag() {
+    let dir = std::env::temp_dir().join(format!("llmprof-group-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let traces = dir.join("t.json");
+    let prices = dir.join("p.csv");
+    std::fs::write(&traces, tagged_doc()).unwrap();
+    std::fs::write(&prices, PRICES).unwrap();
+    let out = bin()
+        .args([
+            "report",
+            traces.to_str().unwrap(),
+            "--prices",
+            prices.to_str().unwrap(),
+            "--group-by",
+            "app.feature",
+        ])
+        .output()
+        .unwrap();
+    assert!(out.status.success());
+    let text = String::from_utf8_lossy(&out.stdout);
+    assert!(text.starts_with("group"));
+    assert!(text.contains("summarize") && text.contains("(none)"));
+    assert!(text.contains("total cost $10.500000"));
+    std::fs::remove_dir_all(&dir).ok();
 }

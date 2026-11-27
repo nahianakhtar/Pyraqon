@@ -82,6 +82,20 @@ Both `application/x-protobuf` and `application/json` bodies work, so the stock P
 Node, Go and Java exporters can point at it without a Collector. The receiver binds to
 loopback only unless you pass `--allow-remote`.
 
+### Split cost by feature, agent or operation
+
+Per model totals do not tell you which feature is driving spend. Tag your spans with any attribute
+(for example `app.feature`) and group by it:
+
+```bash
+llmprof report traces.json --prices prices.csv --group-by app.feature
+llmprof report traces.json --prices prices.csv --group-by gen_ai.operation.name
+llmprof report traces.json --prices prices.csv --group-by span.name --csv
+```
+
+Every row gains a group column. Calls without the attribute land in a `(none)` row, so the rows
+always add up to the ungrouped total.
+
 ### 3. Gate CI on spend and latency
 
 ```bash

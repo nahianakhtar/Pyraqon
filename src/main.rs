@@ -9,11 +9,12 @@ const USAGE: &str = "llmprof: cost, latency and cache profiler for OpenTelemetry
 
 USAGE:
   llmprof report <trace files...> [--prices prices.csv] [--json | --csv]
-                 [--max-cost-usd 25.00] [--max-p95-ms 4000]
+                 [--max-cost-usd 25.00] [--max-p95-ms 4000] [--group-by ATTRIBUTE]
   llmprof serve  [--addr 127.0.0.1:4318] [--prices prices.csv] [--allow-remote]
 
 Trace files may be OTLP JSON, JSON lines (Collector file exporter), or OTLP protobuf.
-Use - to read from standard input.
+Use - to read from standard input. --group-by splits every row by a span attribute
+(for example app.feature or gen_ai.operation.name, or span.name); calls without it go in (none).
 
 EXIT CODES:
   0 ok   1 usage or input error   3 cost budget exceeded   4 p95 latency budget exceeded";
@@ -28,6 +29,7 @@ struct Opts {
     max_p95_ms: Option<u64>,
     addr: String,
     allow_remote: bool,
+    group_by: Option<String>,
 }
 
 fn parse_args(args: &[String]) -> Result<Opts, String> {
@@ -46,6 +48,7 @@ fn parse_args(args: &[String]) -> Result<Opts, String> {
         max_p95_ms: None,
         addr: "127.0.0.1:4318".into(),
         allow_remote: false,
+        group_by: None,
     };
     let mut it = args.iter().skip(1);
     while let Some(a) = it.next() {
@@ -64,6 +67,7 @@ fn parse_args(args: &[String]) -> Result<Opts, String> {
             }
             "--addr" => o.addr = val("--addr")?,
             "--allow-remote" => o.allow_remote = true,
+            "--group-by" => o.group_by = Some(val("--group-by")?),
             "-h" | "--help" => o.cmd = "help".into(),
             s if s.starts_with("--") => return Err(format!("unknown flag {s}")),
             s => o.files.push(s.to_string()),
@@ -104,7 +108,8 @@ fn run() -> Result<ExitCode, String> {
             let mut calls = Vec::new();
             for f in &o.files {
                 calls.extend(
-                    llmprof::calls_from_bytes(&read_input(f)?).map_err(|e| format!("{f}: {e}"))?,
+                    llmprof::calls_from_bytes_grouped(&read_input(f)?, o.group_by.as_deref())
+                        .map_err(|e| format!("{f}: {e}"))?,
                 );
             }
             let r = Report::build(&calls, &prices);
