@@ -10,6 +10,8 @@ slower than your latency budget.
 
 One static binary, one dependency (`serde_json`), no network access, no account.
 
+**Try it in the browser first:** the [live demo](https://nahianakhtar.github.io/demos/llm-cost-profiler/) runs the same math on sample or pasted traces, entirely on your machine.
+
 ```
 model                         calls        input       output   cache       cost_usd    p50_ms    p95_ms  ttfc_p95
 acme-large                       20        20190         2000   49.5%       0.063570      10.1      10.2       4.0

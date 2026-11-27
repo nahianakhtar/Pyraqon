@@ -31,8 +31,13 @@ struct Opts {
 }
 
 fn parse_args(args: &[String]) -> Result<Opts, String> {
+    let cmd = match args.first().map(String::as_str) {
+        Some("-h") | Some("--help") | Some("help") => "help".to_string(),
+        Some("-V") | Some("--version") => "version".to_string(),
+        other => other.unwrap_or_default().to_string(),
+    };
     let mut o = Opts {
-        cmd: args.first().cloned().unwrap_or_default(),
+        cmd,
         files: vec![],
         prices: None,
         json: false,
@@ -154,6 +159,10 @@ fn run() -> Result<ExitCode, String> {
         }
         "help" | "" => {
             println!("{USAGE}");
+            Ok(ExitCode::SUCCESS)
+        }
+        "version" => {
+            println!("llmprof {}", env!("CARGO_PKG_VERSION"));
             Ok(ExitCode::SUCCESS)
         }
         other => Err(format!("unknown command {other}\n\n{USAGE}")),

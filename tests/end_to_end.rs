@@ -164,6 +164,12 @@ fn cli_budget_gates_set_exit_codes() {
         .unwrap();
     assert!(String::from_utf8_lossy(&csv.stdout).starts_with("provider,model,"));
 
+    let help = bin().arg("--help").output().unwrap();
+    assert!(help.status.success());
+    assert!(String::from_utf8_lossy(&help.stdout).contains("USAGE"));
+    let ver = bin().arg("--version").output().unwrap();
+    assert!(String::from_utf8_lossy(&ver.stdout).starts_with("llmprof 0.1.1"));
+
     let bad = bin().args(["report", t, "--bogus"]).output().unwrap();
     assert_eq!(bad.status.code(), Some(1));
     std::fs::remove_dir_all(&dir).ok();
