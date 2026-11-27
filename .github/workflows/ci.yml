@@ -1,0 +1,28 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
+      - run: cargo fmt --check
+      - run: cargo clippy --all-targets -- -D warnings
+      - run: cargo test
+      - name: Real OpenTelemetry exporter round trip
+        run: |
+          cargo build --release
+          pip install -q opentelemetry-sdk opentelemetry-exporter-otlp-proto-http
+          printf 'model,input,output,cache_read\nacme-large,3,15,0.3\n' > /tmp/p.csv
+          ./target/release/llmprof serve --addr 127.0.0.1:4318 --prices /tmp/p.csv &
+          sleep 1
+          python examples/emit_python_spans.py http://127.0.0.1:4318
+          curl -s http://127.0.0.1:4318/report | tee /tmp/r.json
+          python -c "import json;r=json.load(open('/tmp/r.json'));assert r['total_calls']==20 and r['total_cost_usd']=='0.063570', r"

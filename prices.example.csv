@@ -1,0 +1,5 @@
+# USD per one million tokens. Replace these placeholder rows with your vendor's current list prices.
+# A trailing * matches by prefix. Empty cache columns fall back to the input price.
+model,input,output,cache_read,cache_write
+example-large-model,3.00,15.00,0.30,3.75
+example-small-*,0.25,1.25,0.025,0.3125
