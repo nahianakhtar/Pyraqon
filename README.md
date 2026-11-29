@@ -1,5 +1,7 @@
 # llmprof
 
+**Author:** **NAHIAN AKHTAR** · Senior AI Systems & QA Automation Engineer (New York, NY) · [nahianakhtar.github.io](https://nahianakhtar.github.io/)
+
 Find out what your LLM calls actually cost and how slow they really are, straight from the
 OpenTelemetry traces you already emit.
 
