@@ -163,6 +163,18 @@ pub fn handle(mut stream: TcpStream, state: &State) {
             };
             respond(&mut stream, 200, "text/csv", body.as_bytes())
         }
+        ("GET", "/metrics") => {
+            let body = match state.calls.lock() {
+                Ok(all) => Report::build(&all, &state.prices).to_prometheus(),
+                Err(_) => String::new(),
+            };
+            respond(
+                &mut stream,
+                200,
+                "text/plain; version=0.0.4; charset=utf-8",
+                body.as_bytes(),
+            )
+        }
         ("POST", "/reset") => {
             if let Ok(mut all) = state.calls.lock() {
                 all.clear();

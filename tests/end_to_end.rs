@@ -306,3 +306,66 @@ fn cli_group_by_flag() {
     assert!(text.contains("total cost $10.500000"));
     std::fs::remove_dir_all(&dir).ok();
 }
+
+#[test]
+fn prometheus_export_is_exact_and_escaped() {
+    let prices = PriceTable::parse(PRICES).unwrap();
+    let doc = tagged_doc().replace("summarize\"}", "sum\\\"m\\\\arize\"}");
+    let calls = llmprof::calls_from_bytes_grouped(doc.as_bytes(), Some("app.feature")).unwrap();
+    let text = Report::build(&calls, &prices).to_prometheus();
+    assert!(text.contains("# TYPE llmprof_cost_usd_total counter"));
+    assert!(text.contains(
+        r#"llmprof_cost_usd_total{group="search",provider="unknown",model="acme-large"} 1.500000"#
+    ));
+    assert!(text.contains(r#"group="sum\"m\\arize""#));
+    assert!(text.contains(r#"llmprof_latency_seconds{group="(none)",provider="unknown",model="acme-large",quantile="0.95"} 0.001000"#));
+    // No ttfc in this data, so that family is absent rather than zero.
+    assert!(!text.contains("llmprof_ttfc_seconds"));
+    // Unpriced models emit no cost sample.
+    let unpriced = Report::build(&calls, &PriceTable::default()).to_prometheus();
+    assert!(!unpriced.contains("llmprof_cost_usd_total"));
+    assert!(unpriced.contains("llmprof_calls_total"));
+}
+
+#[test]
+fn receiver_serves_metrics_and_cli_flag_works() {
+    let state = Arc::new(State {
+        calls: Mutex::new(Vec::new()),
+        prices: PriceTable::parse(PRICES).unwrap(),
+    });
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let addr = listener.local_addr().unwrap().to_string();
+    let st = Arc::clone(&state);
+    std::thread::spawn(move || serve_listener(listener, st));
+    let body = tagged_doc();
+    let req = format!(
+        "POST /v1/traces HTTP/1.1\r\nContent-Type: application/json\r\nContent-Length: {}\r\n\r\n{body}",
+        body.len()
+    );
+    assert!(http(&addr, req.as_bytes()).starts_with("HTTP/1.1 200"));
+    let m = http(&addr, b"GET /metrics HTTP/1.1\r\n\r\n");
+    assert!(m.starts_with("HTTP/1.1 200"));
+    assert!(m.contains("version=0.0.4"));
+    assert!(m.contains(r#"llmprof_calls_total{provider="unknown",model="acme-large"} 3"#));
+    assert!(
+        m.contains(r#"llmprof_cost_usd_total{provider="unknown",model="acme-large"} 10.500000"#)
+    );
+
+    let dir = std::env::temp_dir().join(format!("llmprof-prom-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join("t.json"), tagged_doc()).unwrap();
+    std::fs::write(dir.join("p.csv"), PRICES).unwrap();
+    let out = bin()
+        .args([
+            "report",
+            dir.join("t.json").to_str().unwrap(),
+            "--prices",
+            dir.join("p.csv").to_str().unwrap(),
+            "--prometheus",
+        ])
+        .output()
+        .unwrap();
+    assert!(out.status.success());
+    assert!(String::from_utf8_lossy(&out.stdout).contains("llmprof_calls_total"));
+    std::fs::remove_dir_all(&dir).ok();
+}

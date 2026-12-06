@@ -98,6 +98,27 @@ llmprof report traces.json --prices prices.csv --group-by span.name --csv
 Every row gains a group column. Calls without the attribute land in a `(none)` row, so the rows
 always add up to the ungrouped total.
 
+### Scrape it with Prometheus
+
+```bash
+llmprof report traces.json --prices prices.csv --prometheus      # text exposition format
+curl -s http://127.0.0.1:4318/metrics                            # same, from the live receiver
+```
+
+```yaml
+scrape_configs:
+  - job_name: llmprof
+    static_configs:
+      - targets: ["127.0.0.1:4318"]
+```
+
+Metrics: `llmprof_calls_total`, `llmprof_errors_total`, `llmprof_tokens_total{type=...}`,
+`llmprof_cost_usd_total`, `llmprof_cache_hit_ratio`, `llmprof_latency_seconds{quantile=...}` and
+`llmprof_ttfc_seconds{quantile=...}`, each labelled by provider and model (plus `group` with
+`--group-by`). Models without a price emit no cost sample instead of a zero. Latency quantiles are
+gauges computed over every call seen since start or the last `POST /reset`, so use `/reset`
+between runs.
+
 ### 3. Gate CI on spend and latency
 
 ```bash
