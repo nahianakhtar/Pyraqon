@@ -114,6 +114,23 @@ llmprof report traces.json --prices prices.csv --max-cost-usd 2.50 --max-p95-ms 
 A pull request that doubles the prompt size or turns off prompt caching now fails the build
 instead of showing up on next month's invoice.
 
+### Use it as a GitHub Action
+
+```yaml
+- uses: nahianakhtar/otlp-llm-cost-profiler-rs@main
+  with:
+    traces: traces.json
+    prices: prices.csv
+    max-cost-usd: "2.50"
+    max-p95-ms: "4000"
+    group-by: app.feature   # optional
+```
+
+The step installs `llmprof` with `cargo install`, so the runner needs a Rust toolchain (the
+GitHub hosted Ubuntu images have one). It prints the table, adds it to the job summary, writes
+the JSON report to the path in the `report-json` output, and fails the job with exit code 3 or 4
+when a budget is exceeded. Pin `version` to a tag once you want repeatable installs.
+
 ## What it reads
 
 | Attribute | Used for |

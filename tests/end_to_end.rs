@@ -306,3 +306,38 @@ fn cli_group_by_flag() {
     assert!(text.contains("total cost $10.500000"));
     std::fs::remove_dir_all(&dir).ok();
 }
+
+#[test]
+fn action_yml_only_passes_flags_the_cli_knows() {
+    let action = std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/action.yml"))
+        .expect("action.yml");
+    let help = Command::new(env!("CARGO_BIN_EXE_llmprof"))
+        .arg("--help")
+        .output()
+        .unwrap();
+    let help = String::from_utf8_lossy(&help.stdout).to_string();
+    let mut seen = 0;
+    for word in action.split(|c: char| !(c == '-' || c.is_ascii_alphanumeric())) {
+        if word.starts_with("--") && word.len() > 2 {
+            // Flags of cargo install are not llmprof flags.
+            if ["--locked", "--git", "--tag", "--branch"].contains(&word) {
+                continue;
+            }
+            seen += 1;
+            assert!(
+                help.contains(word),
+                "action.yml uses {word}, missing from --help"
+            );
+        }
+    }
+    assert!(
+        seen >= 5,
+        "expected the action to pass several flags, saw {seen}"
+    );
+    for input in ["traces", "prices", "max-cost-usd", "max-p95-ms", "group-by"] {
+        assert!(
+            action.contains(&format!("  {input}:")),
+            "input {input} missing"
+        );
+    }
+}

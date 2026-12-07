@@ -1,0 +1,74 @@
+name: llmprof budget gate
+description: Price OpenTelemetry GenAI traces and fail the job when cost or p95 latency is over budget.
+inputs:
+  traces:
+    description: Trace file paths, separated by spaces or newlines.
+    required: true
+  prices:
+    description: Path to the price CSV.
+    required: true
+  max-cost-usd:
+    description: Fail with exit code 3 when total cost is above this many USD.
+    required: false
+    default: ""
+  max-p95-ms:
+    description: Fail with exit code 4 when the worst model p95 is above this many milliseconds.
+    required: false
+    default: ""
+  group-by:
+    description: Span attribute to split rows by, for example app.feature.
+    required: false
+    default: ""
+  version:
+    description: Git tag or branch of llmprof to install. Empty means main.
+    required: false
+    default: ""
+outputs:
+  report-json:
+    description: Path to the JSON report written by this step.
+    value: ${{ steps.run.outputs.report-json }}
+runs:
+  using: composite
+  steps:
+    - name: Install llmprof
+      shell: bash
+      env:
+        LLMPROF_REF: ${{ inputs.version }}
+      run: |
+        if [ -n "$LLMPROF_REF" ]; then
+          cargo install --locked --git https://github.com/nahianakhtar/otlp-llm-cost-profiler-rs --tag "$LLMPROF_REF" llmprof 2>/dev/null \
+            || cargo install --locked --git https://github.com/nahianakhtar/otlp-llm-cost-profiler-rs --branch "$LLMPROF_REF" llmprof
+        else
+          cargo install --locked --git https://github.com/nahianakhtar/otlp-llm-cost-profiler-rs llmprof
+        fi
+    - name: Profile traces
+      id: run
+      shell: bash
+      env:
+        IN_TRACES: ${{ inputs.traces }}
+        IN_PRICES: ${{ inputs.prices }}
+        IN_MAX_COST: ${{ inputs.max-cost-usd }}
+        IN_MAX_P95: ${{ inputs.max-p95-ms }}
+        IN_GROUP_BY: ${{ inputs.group-by }}
+      run: |
+        set -u
+        report="${RUNNER_TEMP:-/tmp}/llmprof-report.json"
+        args=(--prices "$IN_PRICES")
+        [ -n "$IN_GROUP_BY" ] && args+=(--group-by "$IN_GROUP_BY")
+        # shellcheck disable=SC2086
+        llmprof report $IN_TRACES "${args[@]}" --json > "$report"
+        echo "report-json=$report" >> "$GITHUB_OUTPUT"
+        gate=()
+        [ -n "$IN_MAX_COST" ] && gate+=(--max-cost-usd "$IN_MAX_COST")
+        [ -n "$IN_MAX_P95" ] && gate+=(--max-p95-ms "$IN_MAX_P95")
+        status=0
+        # shellcheck disable=SC2086
+        llmprof report $IN_TRACES "${args[@]}" "${gate[@]}" > "${RUNNER_TEMP:-/tmp}/llmprof-table.txt" || status=$?
+        {
+          echo '### LLM cost and latency'
+          echo '```'
+          cat "${RUNNER_TEMP:-/tmp}/llmprof-table.txt"
+          echo '```'
+        } >> "${GITHUB_STEP_SUMMARY:-/dev/null}"
+        cat "${RUNNER_TEMP:-/tmp}/llmprof-table.txt"
+        exit "$status"
