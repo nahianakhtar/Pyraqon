@@ -306,3 +306,75 @@ fn cli_group_by_flag() {
     assert!(text.contains("total cost $10.500000"));
     std::fs::remove_dir_all(&dir).ok();
 }
+
+fn agent_doc() -> String {
+    let span = |op: &str, input: u64, output: u64| {
+        format!(
+            r#"{{"name":"{op}","startTimeUnixNano":"0","endTimeUnixNano":"1000000","attributes":[
+{{"key":"gen_ai.request.model","value":{{"stringValue":"acme-large"}}}},
+{{"key":"gen_ai.operation.name","value":{{"stringValue":"{op}"}}}},
+{{"key":"gen_ai.usage.input_tokens","value":{{"intValue":"{input}"}}}},
+{{"key":"gen_ai.usage.output_tokens","value":{{"intValue":"{output}"}}}}]}}"#
+        )
+    };
+    // Two chat calls of 1M input each, and an agent span that rolls both up (2M input).
+    format!(
+        r#"{{"resourceSpans":[{{"scopeSpans":[{{"spans":[{},{},{}]}}]}}]}}"#,
+        span("chat", 1_000_000, 0),
+        span("chat", 1_000_000, 0),
+        span("invoke_agent", 2_000_000, 0)
+    )
+}
+
+#[test]
+fn exclude_operation_removes_rolled_up_usage() {
+    use llmprof::span::{double_count_hint, exclude_operations};
+    let mut calls = llmprof::calls_from_bytes(agent_doc().as_bytes()).unwrap();
+    assert_eq!(calls.len(), 3);
+    let hint = double_count_hint(&calls).unwrap();
+    assert!(hint.contains("1 of 3") && hint.contains("2000000 tokens"));
+    let dropped = exclude_operations(&mut calls, &["invoke_agent".to_string()]);
+    assert_eq!(dropped, 1);
+    assert_eq!(calls.len(), 2);
+    assert!(double_count_hint(&calls).is_none());
+    let prices = PriceTable::parse(PRICES).unwrap();
+    // 2M input tokens at $3 per million.
+    assert_eq!(
+        llmprof::money::format_usd(Report::build(&calls, &prices).total_cost_pico),
+        "6.000000"
+    );
+    // Only agent spans: nothing to warn about.
+    let only: Vec<_> = llmprof::calls_from_bytes(agent_doc().as_bytes())
+        .unwrap()
+        .into_iter()
+        .filter(|c| c.operation == "invoke_agent")
+        .collect();
+    assert!(double_count_hint(&only).is_none());
+}
+
+#[test]
+fn cli_exclude_operation_flag_and_warning() {
+    let dir = std::env::temp_dir().join(format!("llmprof-excl-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let traces = dir.join("t.json");
+    let prices = dir.join("p.csv");
+    std::fs::write(&traces, agent_doc()).unwrap();
+    std::fs::write(&prices, PRICES).unwrap();
+    let run = |extra: &[&str]| {
+        let mut args = vec![
+            "report",
+            traces.to_str().unwrap(),
+            "--prices",
+            prices.to_str().unwrap(),
+        ];
+        args.extend_from_slice(extra);
+        bin().args(args).output().unwrap()
+    };
+    let plain = run(&[]);
+    assert!(String::from_utf8_lossy(&plain.stdout).contains("total cost $12.000000"));
+    assert!(String::from_utf8_lossy(&plain.stderr).contains("--exclude-operation"));
+    let fixed = run(&["--exclude-operation", "invoke_agent,invoke_workflow"]);
+    assert!(String::from_utf8_lossy(&fixed.stdout).contains("total cost $6.000000"));
+    assert!(String::from_utf8_lossy(&fixed.stderr).contains("excluded 1 spans"));
+    std::fs::remove_dir_all(&dir).ok();
+}

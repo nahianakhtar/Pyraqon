@@ -98,6 +98,20 @@ llmprof report traces.json --prices prices.csv --group-by span.name --csv
 Every row gains a group column. Calls without the attribute land in a `(none)` row, so the rows
 always add up to the ungrouped total.
 
+### Avoid counting agent usage twice
+
+Agent frameworks often emit an `invoke_agent` or `invoke_workflow` span that carries the total
+token usage of the model calls underneath it. If both the parent and the child spans are counted,
+spend is reported too high. When `llmprof` sees agent level spans next to other model spans, it
+prints a note on stderr. To count only the model calls:
+
+```bash
+llmprof report traces.json --prices prices.csv --exclude-operation invoke_agent,invoke_workflow
+```
+
+The flag matches `gen_ai.operation.name` exactly, can be repeated, and prints how many spans it
+dropped. Nothing is excluded unless you ask.
+
 ### 3. Gate CI on spend and latency
 
 ```bash

@@ -160,3 +160,39 @@ pub fn calls_from_spans_grouped(spans: &[RawSpan], group_by: Option<&str>) -> Ve
         })
         .collect()
 }
+
+/// Operations that describe a whole agent or workflow run. Instrumentation often rolls the
+/// token usage of the child model calls up onto these spans, so counting both double counts.
+pub const ROLLUP_OPERATIONS: &[&str] = &["invoke_agent", "invoke_workflow", "create_agent"];
+
+/// Drop calls whose `gen_ai.operation.name` is in `excluded`. Returns the number dropped.
+pub fn exclude_operations(calls: &mut Vec<LlmCall>, excluded: &[String]) -> usize {
+    if excluded.is_empty() {
+        return 0;
+    }
+    let before = calls.len();
+    calls.retain(|c| !excluded.iter().any(|e| e == &c.operation));
+    before - calls.len()
+}
+
+/// A warning when counted calls mix agent level spans with model call spans, which is the
+/// pattern that makes totals too high. `None` when there is nothing to warn about.
+pub fn double_count_hint(calls: &[LlmCall]) -> Option<String> {
+    let is_rollup = |c: &&LlmCall| ROLLUP_OPERATIONS.contains(&c.operation.as_str());
+    let rollups: Vec<&LlmCall> = calls.iter().filter(is_rollup).collect();
+    if rollups.is_empty() || rollups.len() == calls.len() {
+        return None;
+    }
+    let tokens: u64 = rollups
+        .iter()
+        .map(|c| c.input_tokens.saturating_add(c.output_tokens))
+        .sum();
+    Some(format!(
+        "note: {} of {} counted spans are agent level (invoke_agent or invoke_workflow) and carry {} tokens. \
+If they roll up the usage of the model call spans under them, totals are too high. \
+Re-run with --exclude-operation invoke_agent,invoke_workflow to count only the model calls.",
+        rollups.len(),
+        calls.len(),
+        tokens
+    ))
+}
