@@ -62,4 +62,4 @@ cargo test
 
 ## License
 
-MIT License. Copyright (c) 2026 Nahian Akhtar, Subvenyx Systems International.
+Apache License, Version 2.0. Copyright (c) 2026 Nahian Akhtar, Subvenyx Systems International.
