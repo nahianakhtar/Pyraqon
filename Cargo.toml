@@ -1,0 +1,19 @@
+[package]
+name = "pyraqon"
+version = "0.2.0"
+edition = "2021"
+rust-version = "1.80"
+description = "Native Rust OpenTelemetry Cost and Tail Latency Profiler for LLM Workloads"
+license = "Apache-2.0"
+repository = "https://github.com/nahianakhtar/Pyraqon"
+readme = "README.md"
+keywords = ["opentelemetry", "llm", "otlp", "cost", "profiling"]
+categories = ["command-line-utilities", "development-tools::profiling"]
+
+[dependencies]
+serde_json = "1"
+
+[profile.release]
+lto = true
+codegen-units = 1
+strip = true
