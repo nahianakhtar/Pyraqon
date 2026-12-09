@@ -36,7 +36,27 @@ pyraqon serve --prices prices.csv
 
 Both `application/x-protobuf` and `application/json` OTLP bodies decode identically on loopback `127.0.0.1:4318`.
 
-### 3. Enforce CI Spend and Latency Gates
+### 3. Export to Prometheus and Grafana
+
+```bash
+pyraqon report traces.json --prices prices.csv --prometheus > pyraqon.prom
+pyraqon serve --prices prices.csv   # then scrape http://127.0.0.1:4318/metrics
+```
+
+Output is the Prometheus text format. Each model (and each `--group-by` value, as a `group` label) gets these series:
+
+| Metric | Type | Notes |
+| --- | --- | --- |
+| `pyraqon_calls_total`, `pyraqon_errors_total` | counter | Calls and error spans |
+| `pyraqon_tokens_total{type=...}` | counter | `input`, `output`, `cache_read`, `cache_write`, `reasoning` |
+| `pyraqon_cost_usd_total` | counter | Exact spend; models without a price are left out |
+| `pyraqon_cache_hit_ratio` | gauge | Cache read tokens divided by input tokens |
+| `pyraqon_latency_seconds{quantile=...}` | gauge | p50, p95, p99 over all calls held in memory |
+| `pyraqon_time_to_first_chunk_seconds{quantile=...}` | gauge | Only for calls that report it |
+
+Quantiles cover every call since the receiver started (or since `POST /reset`), so they are cumulative, not a sliding window. For a window, call `POST /reset` after each scrape you keep, or compute rates from the counters in PromQL.
+
+### 4. Enforce CI Spend and Latency Gates
 
 ```bash
 pyraqon report traces.json --prices prices.csv --max-cost-usd 2.50 --max-p95-ms 4000

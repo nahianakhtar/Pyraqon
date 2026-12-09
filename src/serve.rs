@@ -1,4 +1,4 @@
-//! Local OTLP/HTTP trace receiver. Point an exporter at it and read `/report` any time.
+//! Local OTLP/HTTP trace receiver. Point an exporter at it and read `/report` or scrape `/metrics` any time.
 //!
 //! Accepts `POST /v1/traces` with `application/x-protobuf` or `application/json`.
 //! Binds to loopback by default; the tool refuses non loopback addresses unless told otherwise.
@@ -162,6 +162,18 @@ pub fn handle(mut stream: TcpStream, state: &State) {
                 Err(_) => String::new(),
             };
             respond(&mut stream, 200, "text/csv", body.as_bytes())
+        }
+        ("GET", "/metrics") => {
+            let body = match state.calls.lock() {
+                Ok(all) => Report::build(&all, &state.prices).to_prometheus(),
+                Err(_) => String::new(),
+            };
+            respond(
+                &mut stream,
+                200,
+                "text/plain; version=0.0.4; charset=utf-8",
+                body.as_bytes(),
+            )
         }
         ("POST", "/reset") => {
             if let Ok(mut all) = state.calls.lock() {

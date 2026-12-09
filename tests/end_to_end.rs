@@ -306,3 +306,83 @@ fn cli_group_by_flag() {
     assert!(text.contains("total cost $10.500000"));
     std::fs::remove_dir_all(&dir).ok();
 }
+
+#[test]
+fn prometheus_export_has_exact_values_and_valid_shape() {
+    let prices = PriceTable::parse(PRICES).unwrap();
+    let calls = pyraqon::calls_from_bytes(json_doc().as_bytes()).unwrap();
+    let text = Report::build(&calls, &prices).to_prometheus();
+    assert!(
+        text.contains("pyraqon_cost_usd_total{provider=\"acme\",model=\"acme-large\"} 0.021000\n")
+    );
+    assert!(text.contains(
+        "pyraqon_tokens_total{provider=\"acme\",model=\"acme-large\",type=\"cache_read\"} 10000\n"
+    ));
+    assert!(text.contains(
+        "pyraqon_latency_seconds{provider=\"acme\",model=\"acme-large\",quantile=\"0.95\"} 2.500000000\n"
+    ));
+    assert!(text.contains(
+        "pyraqon_time_to_first_chunk_seconds{provider=\"acme\",model=\"acme-large\",quantile=\"0.5\"} 0.500000000\n"
+    ));
+    assert!(text.contains("pyraqon_errors_total{provider=\"acme\",model=\"acme-small-2\"} 1\n"));
+    // The second call has no time to first chunk, so it gets no such series.
+    assert!(!text.contains("time_to_first_chunk_seconds{provider=\"acme\",model=\"acme-small-2\""));
+    // Each family is declared once, before its samples.
+    for fam in ["calls_total", "tokens_total", "latency_seconds"] {
+        assert_eq!(text.matches(&format!("# TYPE pyraqon_{fam} ")).count(), 1);
+    }
+    for line in text.lines().filter(|l| !l.starts_with('#')) {
+        let (_, value) = line.rsplit_once(' ').unwrap();
+        assert!(value.parse::<f64>().is_ok(), "bad sample value in {line}");
+    }
+}
+
+#[test]
+fn prometheus_omits_cost_for_unpriced_models_and_adds_group_label() {
+    let doc = tagged_doc();
+    let calls = pyraqon::calls_from_bytes_grouped(doc.as_bytes(), Some("app.feature")).unwrap();
+    let unpriced = Report::build(&calls, &PriceTable::default()).to_prometheus();
+    assert!(unpriced.contains("# TYPE pyraqon_cost_usd_total counter\n"));
+    assert!(!unpriced.contains("pyraqon_cost_usd_total{"));
+    assert!(unpriced.contains("pyraqon_calls_total{group=\"summarize\",provider=\"unknown\""));
+
+    let priced = Report::build(&calls, &PriceTable::parse(PRICES).unwrap()).to_prometheus();
+    assert!(priced.contains(
+        "pyraqon_cost_usd_total{group=\"search\",provider=\"unknown\",model=\"acme-large\"} 1.500000\n"
+    ));
+}
+
+#[test]
+fn cli_prometheus_flag_and_metrics_endpoint() {
+    let dir = std::env::temp_dir().join(format!("pyraqon-prom-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let traces = dir.join("t.json");
+    let prices = dir.join("p.csv");
+    std::fs::write(&traces, json_doc()).unwrap();
+    std::fs::write(&prices, PRICES).unwrap();
+    let out = bin()
+        .args([
+            "report",
+            traces.to_str().unwrap(),
+            "--prices",
+            prices.to_str().unwrap(),
+            "--prometheus",
+        ])
+        .output()
+        .unwrap();
+    assert!(out.status.success());
+    assert!(String::from_utf8_lossy(&out.stdout).starts_with("# HELP pyraqon_calls_total"));
+    std::fs::remove_dir_all(&dir).ok();
+
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let addr = listener.local_addr().unwrap().to_string();
+    let state = Arc::new(State {
+        calls: Mutex::new(pyraqon::calls_from_bytes(json_doc().as_bytes()).unwrap()),
+        prices: PriceTable::parse(PRICES).unwrap(),
+    });
+    std::thread::spawn(move || serve_listener(listener, state));
+    let resp = http(&addr, b"GET /metrics HTTP/1.1\r\n\r\n");
+    assert!(resp.starts_with("HTTP/1.1 200"));
+    assert!(resp.contains("Content-Type: text/plain; version=0.0.4"));
+    assert!(resp.contains("pyraqon_calls_total{provider=\"acme\",model=\"acme-large\"} 1\n"));
+}

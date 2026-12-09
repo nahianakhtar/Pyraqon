@@ -211,6 +211,135 @@ impl Report {
         s
     }
 
+    /// Prometheus text exposition format (version 0.0.4). Counters are totals over the
+    /// calls loaded so far; latency rows are exact nearest rank quantiles in seconds.
+    /// Series for unpriced models are left out of the cost metric rather than shown as zero.
+    pub fn to_prometheus(&self) -> String {
+        let mut s = String::new();
+        let labels = |g: &Group, extra: &str| {
+            let mut l = String::new();
+            if self.grouped {
+                l.push_str(&format!("group=\"{}\",", prom_escape(&g.group)));
+            }
+            l.push_str(&format!(
+                "provider=\"{}\",model=\"{}\"",
+                prom_escape(&g.provider),
+                prom_escape(&g.model)
+            ));
+            if !extra.is_empty() {
+                l.push(',');
+                l.push_str(extra);
+            }
+            l
+        };
+        let family = |s: &mut String, name: &str, kind: &str, help: &str| {
+            s.push_str(&format!("# HELP {name} {help}\n# TYPE {name} {kind}\n"));
+        };
+
+        family(
+            &mut s,
+            "pyraqon_calls_total",
+            "counter",
+            "Model calls seen.",
+        );
+        for g in &self.groups {
+            s.push_str(&format!(
+                "pyraqon_calls_total{{{}}} {}\n",
+                labels(g, ""),
+                g.calls
+            ));
+        }
+        family(
+            &mut s,
+            "pyraqon_errors_total",
+            "counter",
+            "Model calls whose span status was error.",
+        );
+        for g in &self.groups {
+            s.push_str(&format!(
+                "pyraqon_errors_total{{{}}} {}\n",
+                labels(g, ""),
+                g.errors
+            ));
+        }
+        family(&mut s, "pyraqon_tokens_total", "counter", "Tokens by type.");
+        for g in &self.groups {
+            for (kind, n) in [
+                ("input", g.input_tokens),
+                ("output", g.output_tokens),
+                ("cache_read", g.cache_read_tokens),
+                ("cache_write", g.cache_write_tokens),
+                ("reasoning", g.reasoning_tokens),
+            ] {
+                s.push_str(&format!(
+                    "pyraqon_tokens_total{{{}}} {n}\n",
+                    labels(g, &format!("type=\"{kind}\""))
+                ));
+            }
+        }
+        family(
+            &mut s,
+            "pyraqon_cost_usd_total",
+            "counter",
+            "Exact spend in US dollars, priced models only.",
+        );
+        for g in &self.groups {
+            if let Some(c) = g.cost_pico {
+                s.push_str(&format!(
+                    "pyraqon_cost_usd_total{{{}}} {}\n",
+                    labels(g, ""),
+                    format_usd(c)
+                ));
+            }
+        }
+        family(
+            &mut s,
+            "pyraqon_cache_hit_ratio",
+            "gauge",
+            "Share of input tokens served from the prompt cache.",
+        );
+        for g in &self.groups {
+            s.push_str(&format!(
+                "pyraqon_cache_hit_ratio{{{}}} {:.4}\n",
+                labels(g, ""),
+                g.cache_hit_bp() as f64 / 10_000.0
+            ));
+        }
+        family(
+            &mut s,
+            "pyraqon_latency_seconds",
+            "gauge",
+            "Call duration quantiles.",
+        );
+        for g in &self.groups {
+            for (q, label) in [(0.50, "0.5"), (0.95, "0.95"), (0.99, "0.99")] {
+                s.push_str(&format!(
+                    "pyraqon_latency_seconds{{{}}} {}\n",
+                    labels(g, &format!("quantile=\"{label}\"")),
+                    secs(g.p(q))
+                ));
+            }
+        }
+        family(
+            &mut s,
+            "pyraqon_time_to_first_chunk_seconds",
+            "gauge",
+            "Time to first chunk quantiles, streaming calls only.",
+        );
+        for g in &self.groups {
+            for (q, label) in [(0.50, "0.5"), (0.95, "0.95"), (0.99, "0.99")] {
+                if let Some(ns) = g.ttfc_p(q) {
+                    s.push_str(&format!(
+                        "pyraqon_time_to_first_chunk_seconds{{{}}} {}\n",
+                        labels(g, &format!("quantile=\"{label}\"")),
+                        secs(ns)
+                    ));
+                }
+            }
+        }
+        s
+    }
+
     pub fn to_table(&self) -> String {
         let mut s = String::new();
         if self.grouped {
@@ -263,6 +392,18 @@ impl Report {
     }
 }
 
+/// Nanoseconds as decimal seconds with nine places, using integer math only.
+fn secs(ns: u64) -> String {
+    format!("{}.{:09}", ns / 1_000_000_000, ns % 1_000_000_000)
+}
+
+/// Escape a Prometheus label value: backslash, double quote and newline.
+fn prom_escape(s: &str) -> String {
+    s.replace('\\', "\\\\")
+        .replace('"', "\\\"")
+        .replace('\n', "\\n")
+}
+
 fn truncate(s: &str, n: usize) -> String {
     if s.chars().count() <= n {
         s.to_string()
@@ -282,6 +423,14 @@ fn csv_field(s: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn seconds_and_label_escaping() {
+        assert_eq!(secs(0), "0.000000000");
+        assert_eq!(secs(2_500_000_000), "2.500000000");
+        assert_eq!(secs(1), "0.000000001");
+        assert_eq!(prom_escape("a\\b\"c\nd"), "a\\\\b\\\"c\\nd");
+    }
 
     #[test]
     fn nearest_rank() {

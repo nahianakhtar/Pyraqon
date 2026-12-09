@@ -8,7 +8,7 @@ use std::sync::{Arc, Mutex};
 const USAGE: &str = "pyraqon: cost, latency and cache profiler for OpenTelemetry GenAI traces
 
 USAGE:
-  pyraqon report <trace files...> [--prices prices.csv] [--json | --csv]
+  pyraqon report <trace files...> [--prices prices.csv] [--json | --csv | --prometheus]
                  [--max-cost-usd 25.00] [--max-p95-ms 4000] [--group-by ATTRIBUTE]
   pyraqon serve  [--addr 127.0.0.1:4318] [--prices prices.csv] [--allow-remote]
 
@@ -25,6 +25,7 @@ struct Opts {
     prices: Option<String>,
     json: bool,
     csv: bool,
+    prometheus: bool,
     max_cost: Option<u64>,
     max_p95_ms: Option<u64>,
     addr: String,
@@ -44,6 +45,7 @@ fn parse_args(args: &[String]) -> Result<Opts, String> {
         prices: None,
         json: false,
         csv: false,
+        prometheus: false,
         max_cost: None,
         max_p95_ms: None,
         addr: "127.0.0.1:4318".into(),
@@ -57,6 +59,7 @@ fn parse_args(args: &[String]) -> Result<Opts, String> {
             "--prices" => o.prices = Some(val("--prices")?),
             "--json" => o.json = true,
             "--csv" => o.csv = true,
+            "--prometheus" => o.prometheus = true,
             "--max-cost-usd" => o.max_cost = Some(parse_usd_micros(&val("--max-cost-usd")?)?),
             "--max-p95-ms" => {
                 o.max_p95_ms = Some(
@@ -120,6 +123,8 @@ fn run() -> Result<ExitCode, String> {
                 );
             } else if o.csv {
                 print!("{}", r.to_csv());
+            } else if o.prometheus {
+                print!("{}", r.to_prometheus());
             } else {
                 print!("{}", r.to_table());
                 if prices.is_empty() {
@@ -158,7 +163,9 @@ fn run() -> Result<ExitCode, String> {
                 calls: Mutex::new(Vec::new()),
                 prices: load_prices(&o.prices)?,
             });
-            eprintln!("pyraqon listening on http://{addr}  (POST /v1/traces, GET /report)");
+            eprintln!(
+                "pyraqon listening on http://{addr}  (POST /v1/traces, GET /report, GET /metrics)"
+            );
             serve::run(addr, o.allow_remote, state)?;
             Ok(ExitCode::SUCCESS)
         }
