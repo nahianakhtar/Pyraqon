@@ -36,6 +36,22 @@ pyraqon serve --prices prices.csv
 
 Both `application/x-protobuf` and `application/json` OTLP bodies decode identically on loopback `127.0.0.1:4318`.
 
+### Input Tokens With or Without Cache Tokens
+
+The OpenTelemetry GenAI conventions count cache reads and writes inside `gen_ai.usage.input_tokens`. Some instrumentations copy provider counters as they are, where input tokens exclude cache tokens. Read that way, a trace gives a wrong cost and a cache hit ratio above 100%. Tell `pyraqon` which one your traces use:
+
+```bash
+pyraqon report traces.json --prices prices.csv --cache-accounting auto
+```
+
+| Value | Meaning |
+| --- | --- |
+| `inclusive` | Default. Input tokens already include cache tokens. |
+| `exclusive` | Input tokens exclude cache tokens, so they are added back. |
+| `auto` | Per call, exclusive only when cache tokens exceed input tokens, which an inclusive call cannot do. |
+
+`auto` cannot detect an exclusive trace where cache tokens happen to be smaller than input tokens. Use `exclusive` when you know your instrumentation. The flag applies to `report` only.
+
 ### 3. Enforce CI Spend and Latency Gates
 
 ```bash

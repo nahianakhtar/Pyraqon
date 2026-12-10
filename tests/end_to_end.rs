@@ -306,3 +306,77 @@ fn cli_group_by_flag() {
     assert!(text.contains("total cost $10.500000"));
     std::fs::remove_dir_all(&dir).ok();
 }
+
+fn exclusive_doc() -> String {
+    // Provider style counters: 2000 plain input tokens, 10000 read from cache.
+    r#"{"resourceSpans":[{"scopeSpans":[{"spans":[
+      {"name":"chat","startTimeUnixNano":"0","endTimeUnixNano":"1000000000","attributes":[
+        {"key":"gen_ai.provider.name","value":{"stringValue":"acme"}},
+        {"key":"gen_ai.request.model","value":{"stringValue":"acme-large"}},
+        {"key":"gen_ai.usage.input_tokens","value":{"intValue":"2000"}},
+        {"key":"gen_ai.usage.output_tokens","value":{"intValue":"800"}},
+        {"key":"gen_ai.usage.cache_read.input_tokens","value":{"intValue":"10000"}}]}
+    ]}]}]}"#
+        .to_string()
+}
+
+fn cost_with(doc: &str, mode: pyraqon::span::CacheAccounting) -> (u128, u64) {
+    let prices = PriceTable::parse(PRICES).unwrap();
+    let mut calls = pyraqon::calls_from_bytes(doc.as_bytes()).unwrap();
+    mode.normalize(&mut calls);
+    let r = Report::build(&calls, &prices);
+    (r.total_cost_pico, r.groups[0].cache_hit_bp())
+}
+
+#[test]
+fn cache_accounting_modes() {
+    use pyraqon::span::CacheAccounting::*;
+    // $0.006 plain + $0.003 cache read + $0.012 output = $0.021, hit ratio 10000 of 12000.
+    let right = 21_000_000_000u128;
+    assert_eq!(cost_with(&exclusive_doc(), Exclusive), (right, 8333));
+    assert_eq!(cost_with(&exclusive_doc(), Auto), (right, 8333));
+    // Read as inclusive, the plain input is clamped to zero and the hit ratio passes 100%.
+    assert_eq!(
+        cost_with(&exclusive_doc(), Inclusive),
+        (15_000_000_000, 50000)
+    );
+    // Inclusive data is untouched by auto.
+    assert_eq!(
+        cost_with(&json_doc(), Auto),
+        cost_with(&json_doc(), Inclusive)
+    );
+    assert!(pyraqon::span::CacheAccounting::parse("bogus").is_err());
+}
+
+#[test]
+fn cli_cache_accounting_flag() {
+    let dir = std::env::temp_dir().join(format!("pyraqon-cache-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let traces = dir.join("t.json");
+    let prices = dir.join("p.csv");
+    std::fs::write(&traces, exclusive_doc()).unwrap();
+    std::fs::write(&prices, PRICES).unwrap();
+    let run = |mode: &str| {
+        let out = bin()
+            .args([
+                "report",
+                traces.to_str().unwrap(),
+                "--prices",
+                prices.to_str().unwrap(),
+                "--cache-accounting",
+                mode,
+            ])
+            .output()
+            .unwrap();
+        (
+            out.status.success(),
+            String::from_utf8_lossy(&out.stdout).to_string(),
+        )
+    };
+    let (ok, text) = run("auto");
+    assert!(ok && text.contains("total cost $0.021000"), "{text}");
+    let (ok, text) = run("inclusive");
+    assert!(ok && text.contains("total cost $0.015000"), "{text}");
+    assert!(!run("nonsense").0);
+    std::fs::remove_dir_all(&dir).ok();
+}

@@ -2,6 +2,7 @@ use pyraqon::money::{format_usd, parse_usd_micros};
 use pyraqon::prices::PriceTable;
 use pyraqon::report::Report;
 use pyraqon::serve::{self, State};
+use pyraqon::span::CacheAccounting;
 use std::process::ExitCode;
 use std::sync::{Arc, Mutex};
 
@@ -10,11 +11,17 @@ const USAGE: &str = "pyraqon: cost, latency and cache profiler for OpenTelemetry
 USAGE:
   pyraqon report <trace files...> [--prices prices.csv] [--json | --csv]
                  [--max-cost-usd 25.00] [--max-p95-ms 4000] [--group-by ATTRIBUTE]
+                 [--cache-accounting inclusive|exclusive|auto]
   pyraqon serve  [--addr 127.0.0.1:4318] [--prices prices.csv] [--allow-remote]
 
 Trace files may be OTLP JSON, JSON lines (Collector file exporter), or OTLP protobuf.
 Use - to read from standard input. --group-by splits every row by a span attribute
 (for example app.feature or gen_ai.operation.name, or span.name); calls without it go in (none).
+
+--cache-accounting says whether input tokens already include cache tokens. inclusive
+(default) follows the OpenTelemetry conventions. exclusive is for instrumentation that
+copies provider counters as they are. auto picks exclusive per call only when cache
+tokens exceed input tokens.
 
 EXIT CODES:
   0 ok   1 usage or input error   3 cost budget exceeded   4 p95 latency budget exceeded";
@@ -30,6 +37,7 @@ struct Opts {
     addr: String,
     allow_remote: bool,
     group_by: Option<String>,
+    cache: CacheAccounting,
 }
 
 fn parse_args(args: &[String]) -> Result<Opts, String> {
@@ -49,6 +57,7 @@ fn parse_args(args: &[String]) -> Result<Opts, String> {
         addr: "127.0.0.1:4318".into(),
         allow_remote: false,
         group_by: None,
+        cache: CacheAccounting::default(),
     };
     let mut it = args.iter().skip(1);
     while let Some(a) = it.next() {
@@ -68,6 +77,7 @@ fn parse_args(args: &[String]) -> Result<Opts, String> {
             "--addr" => o.addr = val("--addr")?,
             "--allow-remote" => o.allow_remote = true,
             "--group-by" => o.group_by = Some(val("--group-by")?),
+            "--cache-accounting" => o.cache = CacheAccounting::parse(&val("--cache-accounting")?)?,
             "-h" | "--help" => o.cmd = "help".into(),
             s if s.starts_with("--") => return Err(format!("unknown flag {s}")),
             s => o.files.push(s.to_string()),
@@ -112,6 +122,7 @@ fn run() -> Result<ExitCode, String> {
                         .map_err(|e| format!("{f}: {e}"))?,
                 );
             }
+            o.cache.normalize(&mut calls);
             let r = Report::build(&calls, &prices);
             if o.json {
                 println!(

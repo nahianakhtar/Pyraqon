@@ -160,3 +160,47 @@ pub fn calls_from_spans_grouped(spans: &[RawSpan], group_by: Option<&str>) -> Ve
         })
         .collect()
 }
+
+/// How `gen_ai.usage.input_tokens` relates to the cache token counts.
+///
+/// The OpenTelemetry conventions treat cache tokens as part of input tokens
+/// (`Inclusive`). Some instrumentations copy provider counters as they are, where
+/// input tokens exclude cache reads and writes (`Exclusive`). `Auto` treats a call as
+/// exclusive only when its cache tokens exceed its input tokens, which an inclusive
+/// call can never do.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum CacheAccounting {
+    #[default]
+    Inclusive,
+    Exclusive,
+    Auto,
+}
+
+impl CacheAccounting {
+    pub fn parse(s: &str) -> Result<Self, String> {
+        match s {
+            "inclusive" => Ok(Self::Inclusive),
+            "exclusive" => Ok(Self::Exclusive),
+            "auto" => Ok(Self::Auto),
+            _ => Err(format!(
+                "--cache-accounting takes inclusive, exclusive or auto, not {s}"
+            )),
+        }
+    }
+
+    /// Rewrite calls so that `input_tokens` always includes cache tokens, which is the
+    /// form the rest of the profiler assumes.
+    pub fn normalize(self, calls: &mut [LlmCall]) {
+        for c in calls {
+            let cached = c.cache_read_tokens.saturating_add(c.cache_write_tokens);
+            let exclusive = match self {
+                Self::Inclusive => false,
+                Self::Exclusive => true,
+                Self::Auto => cached > c.input_tokens,
+            };
+            if exclusive {
+                c.input_tokens = c.input_tokens.saturating_add(cached);
+            }
+        }
+    }
+}
