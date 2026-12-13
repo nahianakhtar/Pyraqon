@@ -70,20 +70,35 @@ fn first<'a>(a: &'a HashMap<String, AttrVal>, keys: &[&str]) -> Option<&'a AttrV
 }
 
 /// Current names first, older names after, so traces from older instrumentation still count.
-const PROVIDER: &[&str] = &["gen_ai.provider.name", "gen_ai.system"];
-const MODEL: &[&str] = &["gen_ai.response.model", "gen_ai.request.model"];
-const INPUT: &[&str] = &["gen_ai.usage.input_tokens", "gen_ai.usage.prompt_tokens"];
+/// The last entries of each list are OpenInference names (`llm.*`), so traces from
+/// OpenInference instrumentation are priced without a translation step.
+const PROVIDER: &[&str] = &["gen_ai.provider.name", "gen_ai.system", "llm.provider"];
+const MODEL: &[&str] = &[
+    "gen_ai.response.model",
+    "gen_ai.request.model",
+    "llm.model_name",
+];
+const INPUT: &[&str] = &[
+    "gen_ai.usage.input_tokens",
+    "gen_ai.usage.prompt_tokens",
+    "llm.token_count.prompt",
+];
 const OUTPUT: &[&str] = &[
     "gen_ai.usage.output_tokens",
     "gen_ai.usage.completion_tokens",
+    "llm.token_count.completion",
 ];
 const CACHE_READ: &[&str] = &[
     "gen_ai.usage.cache_read.input_tokens",
     "gen_ai.usage.cache_read_input_tokens",
+    "gen_ai.usage.cache_read_tokens",
+    "llm.token_count.prompt_details.cache_read",
 ];
 const CACHE_WRITE: &[&str] = &[
+    "gen_ai.usage.cache_write.input_tokens",
     "gen_ai.usage.cache_creation.input_tokens",
     "gen_ai.usage.cache_creation_input_tokens",
+    "llm.token_count.prompt_details.cache_write",
 ];
 const REASONING: &[&str] = &["gen_ai.usage.reasoning.output_tokens"];
 const TTFC: &[&str] = &["gen_ai.response.time_to_first_chunk"];
@@ -159,4 +174,93 @@ pub fn calls_from_spans_grouped(spans: &[RawSpan], group_by: Option<&str>) -> Ve
             Some(c)
         })
         .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn span(attrs: &[(&str, AttrVal)]) -> RawSpan {
+        RawSpan {
+            end_ns: 1_000_000,
+            attrs: attrs
+                .iter()
+                .map(|(k, v)| (k.to_string(), v.clone()))
+                .collect(),
+            ..RawSpan::default()
+        }
+    }
+
+    fn model() -> (&'static str, AttrVal) {
+        ("gen_ai.request.model", AttrVal::Str("m".into()))
+    }
+
+    #[test]
+    fn spec_cache_write_name_is_read() {
+        let s = span(&[
+            model(),
+            ("gen_ai.usage.input_tokens", AttrVal::Int(1000)),
+            ("gen_ai.usage.cache_write.input_tokens", AttrVal::Int(400)),
+        ]);
+        assert_eq!(s.to_call().unwrap().cache_write_tokens, 400);
+    }
+
+    #[test]
+    fn older_cache_creation_name_still_works() {
+        let s = span(&[
+            model(),
+            ("gen_ai.usage.input_tokens", AttrVal::Int(1000)),
+            (
+                "gen_ai.usage.cache_creation.input_tokens",
+                AttrVal::Int(300),
+            ),
+        ]);
+        assert_eq!(s.to_call().unwrap().cache_write_tokens, 300);
+    }
+
+    #[test]
+    fn spec_name_wins_over_variant_when_both_present() {
+        let s = span(&[
+            model(),
+            ("gen_ai.usage.input_tokens", AttrVal::Int(1000)),
+            ("gen_ai.usage.cache_read.input_tokens", AttrVal::Int(600)),
+            ("gen_ai.usage.cache_read_tokens", AttrVal::Int(1)),
+        ]);
+        assert_eq!(s.to_call().unwrap().cache_read_tokens, 600);
+    }
+
+    #[test]
+    fn short_cache_read_name_is_read() {
+        let s = span(&[
+            model(),
+            ("gen_ai.usage.input_tokens", AttrVal::Int(1000)),
+            ("gen_ai.usage.cache_read_tokens", AttrVal::Int(700)),
+        ]);
+        assert_eq!(s.to_call().unwrap().cache_read_tokens, 700);
+    }
+
+    #[test]
+    fn openinference_spans_are_decoded() {
+        let s = span(&[
+            ("llm.model_name", AttrVal::Str("m".into())),
+            ("llm.provider", AttrVal::Str("acme".into())),
+            ("llm.token_count.prompt", AttrVal::Int(2000)),
+            ("llm.token_count.completion", AttrVal::Int(50)),
+            (
+                "llm.token_count.prompt_details.cache_read",
+                AttrVal::Int(1500),
+            ),
+            (
+                "llm.token_count.prompt_details.cache_write",
+                AttrVal::Int(100),
+            ),
+        ]);
+        let c = s.to_call().unwrap();
+        assert_eq!(c.provider, "acme");
+        assert_eq!(c.model, "m");
+        assert_eq!(c.input_tokens, 2000);
+        assert_eq!(c.output_tokens, 50);
+        assert_eq!(c.cache_read_tokens, 1500);
+        assert_eq!(c.cache_write_tokens, 100);
+    }
 }

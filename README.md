@@ -49,6 +49,19 @@ pyraqon report traces.json --prices prices.csv --max-cost-usd 2.50 --max-p95-ms 
 | 3 | Total spend exceeded `--max-cost-usd` |
 | 4 | Worst model p95 exceeded `--max-p95-ms` |
 
+## Accepted Attribute Names
+
+The current OpenTelemetry GenAI names are read first, then older and third party names, so mixed fleets report together:
+
+| Value | Names read, in order |
+| --- | --- |
+| Cache read tokens | `gen_ai.usage.cache_read.input_tokens`, `gen_ai.usage.cache_read_input_tokens`, `gen_ai.usage.cache_read_tokens`, `llm.token_count.prompt_details.cache_read` |
+| Cache write tokens | `gen_ai.usage.cache_write.input_tokens`, `gen_ai.usage.cache_creation.input_tokens`, `gen_ai.usage.cache_creation_input_tokens`, `llm.token_count.prompt_details.cache_write` |
+| Input and output tokens | `gen_ai.usage.input_tokens` or `prompt_tokens` or `llm.token_count.prompt`; `gen_ai.usage.output_tokens` or `completion_tokens` or `llm.token_count.completion` |
+| Model and provider | `gen_ai.response.model`, `gen_ai.request.model`, `llm.model_name`; `gen_ai.provider.name`, `gen_ai.system`, `llm.provider` |
+
+Cache tokens are treated as a subset of input tokens, as the GenAI conventions say.
+
 ## Verification Suite
 
 * JSON and protobuf decoding of identical spans produce bit identical internal call records.
