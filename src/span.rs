@@ -82,6 +82,7 @@ const CACHE_READ: &[&str] = &[
     "gen_ai.usage.cache_read_input_tokens",
 ];
 const CACHE_WRITE: &[&str] = &[
+    "gen_ai.usage.cache_write.input_tokens",
     "gen_ai.usage.cache_creation.input_tokens",
     "gen_ai.usage.cache_creation_input_tokens",
 ];
@@ -159,4 +160,48 @@ pub fn calls_from_spans_grouped(spans: &[RawSpan], group_by: Option<&str>) -> Ve
             Some(c)
         })
         .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn span(extra: &[(&str, i64)]) -> RawSpan {
+        let mut attrs = HashMap::new();
+        attrs.insert(
+            "gen_ai.request.model".to_string(),
+            AttrVal::Str("m".to_string()),
+        );
+        attrs.insert("gen_ai.usage.input_tokens".to_string(), AttrVal::Int(1000));
+        for (k, v) in extra {
+            attrs.insert((*k).to_string(), AttrVal::Int(*v));
+        }
+        RawSpan {
+            attrs,
+            ..RawSpan::default()
+        }
+    }
+
+    #[test]
+    fn cache_write_current_and_older_names() {
+        for key in [
+            "gen_ai.usage.cache_write.input_tokens",
+            "gen_ai.usage.cache_creation.input_tokens",
+            "gen_ai.usage.cache_creation_input_tokens",
+        ] {
+            let c = span(&[(key, 250)]).to_call().unwrap();
+            assert_eq!(c.cache_write_tokens, 250, "{key}");
+        }
+    }
+
+    #[test]
+    fn current_cache_write_name_wins_over_older() {
+        let c = span(&[
+            ("gen_ai.usage.cache_write.input_tokens", 300),
+            ("gen_ai.usage.cache_creation.input_tokens", 99),
+        ])
+        .to_call()
+        .unwrap();
+        assert_eq!(c.cache_write_tokens, 300);
+    }
 }

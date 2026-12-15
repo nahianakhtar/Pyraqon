@@ -36,6 +36,10 @@ pyraqon serve --prices prices.csv
 
 Both `application/x-protobuf` and `application/json` OTLP bodies decode identically on loopback `127.0.0.1:4318`.
 
+### Accepted Attribute Names
+
+Token counts are read from the current OpenTelemetry GenAI names first, then from older names, so traces from mixed instrumentation versions price correctly. Cache writes are read from `gen_ai.usage.cache_write.input_tokens`, then `gen_ai.usage.cache_creation.input_tokens`, then `gen_ai.usage.cache_creation_input_tokens`. Cache reads use `gen_ai.usage.cache_read.input_tokens` or `gen_ai.usage.cache_read_input_tokens`. Both are treated as part of `gen_ai.usage.input_tokens`, as the conventions describe.
+
 ### 3. Enforce CI Spend and Latency Gates
 
 ```bash
