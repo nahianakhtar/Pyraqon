@@ -178,6 +178,147 @@ impl Report {
         })
     }
 
+    /// Prometheus text exposition format (version 0.0.4), one series per group.
+    /// Cost is in USD with six decimals; groups with an unpriced model get no cost series.
+    pub fn to_prometheus(&self) -> String {
+        let secs = |ns: u64| format!("{}.{:09}", ns / 1_000_000_000, ns % 1_000_000_000);
+        let labels = |g: &Group, extra: &str| {
+            let mut l = String::new();
+            if self.grouped {
+                l.push_str(&format!("group=\"{}\",", prom_escape(&g.group)));
+            }
+            l.push_str(&format!(
+                "provider=\"{}\",model=\"{}\"",
+                prom_escape(&g.provider),
+                prom_escape(&g.model)
+            ));
+            if !extra.is_empty() {
+                l.push(',');
+                l.push_str(extra);
+            }
+            l
+        };
+        let mut s = String::new();
+        let family = |s: &mut String, name: &str, kind: &str, help: &str| {
+            s.push_str(&format!("# HELP {name} {help}\n# TYPE {name} {kind}\n"));
+        };
+        family(&mut s, "pyraqon_calls_total", "counter", "LLM calls seen.");
+        for g in &self.groups {
+            s.push_str(&format!(
+                "pyraqon_calls_total{{{}}} {}\n",
+                labels(g, ""),
+                g.calls
+            ));
+        }
+        family(
+            &mut s,
+            "pyraqon_errors_total",
+            "counter",
+            "LLM calls with an error status.",
+        );
+        for g in &self.groups {
+            s.push_str(&format!(
+                "pyraqon_errors_total{{{}}} {}\n",
+                labels(g, ""),
+                g.errors
+            ));
+        }
+        family(
+            &mut s,
+            "pyraqon_tokens_total",
+            "counter",
+            "Tokens by type. Cache tokens are a subset of input.",
+        );
+        for g in &self.groups {
+            for (kind, n) in [
+                ("input", g.input_tokens),
+                ("output", g.output_tokens),
+                ("cache_read", g.cache_read_tokens),
+                ("cache_write", g.cache_write_tokens),
+                ("reasoning", g.reasoning_tokens),
+            ] {
+                s.push_str(&format!(
+                    "pyraqon_tokens_total{{{}}} {n}\n",
+                    labels(g, &format!("type=\"{kind}\""))
+                ));
+            }
+        }
+        family(
+            &mut s,
+            "pyraqon_cost_usd",
+            "gauge",
+            "Exact spend in USD for the current window.",
+        );
+        for g in &self.groups {
+            if let Some(c) = g.cost_pico {
+                s.push_str(&format!(
+                    "pyraqon_cost_usd{{{}}} {}\n",
+                    labels(g, ""),
+                    format_usd(c)
+                ));
+            }
+        }
+        family(
+            &mut s,
+            "pyraqon_cache_hit_ratio",
+            "gauge",
+            "Share of input tokens served from the prompt cache.",
+        );
+        for g in &self.groups {
+            s.push_str(&format!(
+                "pyraqon_cache_hit_ratio{{{}}} {:.4}\n",
+                labels(g, ""),
+                g.cache_hit_bp() as f64 / 10_000.0
+            ));
+        }
+        family(
+            &mut s,
+            "pyraqon_call_duration_seconds",
+            "summary",
+            "Call latency, nearest rank quantiles.",
+        );
+        for g in &self.groups {
+            for q in ["0.5", "0.95", "0.99"] {
+                let v = g.p(q.parse().unwrap_or(0.5));
+                s.push_str(&format!(
+                    "pyraqon_call_duration_seconds{{{}}} {}\n",
+                    labels(g, &format!("quantile=\"{q}\"")),
+                    secs(v)
+                ));
+            }
+            s.push_str(&format!(
+                "pyraqon_call_duration_seconds_count{{{}}} {}\n",
+                labels(g, ""),
+                g.calls
+            ));
+        }
+        family(
+            &mut s,
+            "pyraqon_time_to_first_chunk_seconds",
+            "summary",
+            "Time to first chunk for streamed calls.",
+        );
+        for g in &self.groups {
+            if g.ttfc.is_empty() {
+                continue;
+            }
+            for q in ["0.5", "0.95", "0.99"] {
+                let v = g.ttfc_p(q.parse().unwrap_or(0.5)).unwrap_or(0);
+                s.push_str(&format!(
+                    "pyraqon_time_to_first_chunk_seconds{{{}}} {}\n",
+                    labels(g, &format!("quantile=\"{q}\"")),
+                    secs(v)
+                ));
+            }
+            s.push_str(&format!(
+                "pyraqon_time_to_first_chunk_seconds_count{{{}}} {}\n",
+                labels(g, ""),
+                g.ttfc.len()
+            ));
+        }
+        s
+    }
+
     pub fn to_csv(&self) -> String {
         let mut s = String::from(if self.grouped { "group," } else { "" });
         s.push_str(
@@ -269,6 +410,12 @@ fn truncate(s: &str, n: usize) -> String {
     } else {
         s.chars().take(n - 1).collect::<String>() + "~"
     }
+}
+
+fn prom_escape(s: &str) -> String {
+    s.replace('\\', "\\\\")
+        .replace('"', "\\\"")
+        .replace('\n', "\\n")
 }
 
 fn csv_field(s: &str) -> String {

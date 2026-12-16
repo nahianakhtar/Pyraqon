@@ -36,7 +36,16 @@ pyraqon serve --prices prices.csv
 
 Both `application/x-protobuf` and `application/json` OTLP bodies decode identically on loopback `127.0.0.1:4318`.
 
-### 3. Enforce CI Spend and Latency Gates
+### 3. Export Prometheus Metrics
+
+```bash
+pyraqon report traces.json --prices prices.csv --prometheus
+pyraqon serve --prices prices.csv   # then scrape GET http://127.0.0.1:4318/metrics
+```
+
+Output is Prometheus text format 0.0.4. Series are `pyraqon_calls_total`, `pyraqon_errors_total`, `pyraqon_tokens_total{type=...}`, `pyraqon_cost_usd`, `pyraqon_cache_hit_ratio`, `pyraqon_call_duration_seconds{quantile=...}` and `pyraqon_time_to_first_chunk_seconds{quantile=...}`, labeled by provider and model (plus `group` with `--group-by`). A model with no price gets no cost series. `pyraqon_cost_usd` covers everything received since start or the last `POST /reset`, so scrape it as a gauge.
+
+### 4. Enforce CI Spend and Latency Gates
 
 ```bash
 pyraqon report traces.json --prices prices.csv --max-cost-usd 2.50 --max-p95-ms 4000
