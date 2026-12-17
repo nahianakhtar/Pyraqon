@@ -60,9 +60,7 @@ fn member(b: &[u8], pos: usize, out: &mut Vec<u8>, max_out: usize) -> Result<usi
         }
     }
     if flg & 0x02 != 0 {
-        let crc_slice = b
-            .get(cur..cur + 2)
-            .ok_or("gzip: truncated header crc16")?;
+        let crc_slice = b.get(cur..cur + 2).ok_or("gzip: truncated header crc16")?;
         let expected_crc16 = u16::from_le_bytes([crc_slice[0], crc_slice[1]]);
         let actual_crc16 = (crc32(&b[hdr_start..cur]) & 0xFFFF) as u16;
         if expected_crc16 != actual_crc16 {
@@ -243,10 +241,9 @@ fn inflate(r: &mut Bits, out: &mut Vec<u8>, max_out: usize) -> Result<(), String
                     return Err("gzip: bad stored block".into());
                 }
                 let len = len as usize;
-                let data = r
-                    .b
-                    .get(r.pos + 4..r.pos + 4 + len)
-                    .ok_or("gzip: truncated stream")?;
+                let data =
+                    r.b.get(r.pos + 4..r.pos + 4 + len)
+                        .ok_or("gzip: truncated stream")?;
                 if out.len().saturating_add(len) > max_out {
                     return Err("gzip: expanded body too large".into());
                 }
