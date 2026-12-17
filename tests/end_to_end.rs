@@ -447,7 +447,10 @@ fn action_yml_only_passes_flags_the_cli_knows() {
         seen >= 5,
         "expected the action to pass several flags, saw {seen}"
     );
-    assert!(!action.contains("llmprof"), "stale binary name in action.yml");
+    assert!(
+        !action.contains("llmprof"),
+        "stale binary name in action.yml"
+    );
     for input in ["traces", "prices", "max-cost-usd", "max-p95-ms", "group-by"] {
         assert!(
             action.contains(&format!("  {input}:")),
