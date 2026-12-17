@@ -64,6 +64,20 @@ pyraqon report traces.json --prices prices.csv --max-cost-usd 2.50 --max-p95-ms 
 | 3 | Total spend exceeded `--max-cost-usd` |
 | 4 | Worst model p95 exceeded `--max-p95-ms` |
 
+### 5. Use as a GitHub Action in CI
+
+```yaml
+- uses: nahianakhtar/Pyraqon@main
+  with:
+    traces: traces.json
+    prices: prices.csv
+    max-cost-usd: "2.50"
+    max-p95-ms: "4000"
+    group-by: app.feature
+```
+
+The composite action installs `pyraqon`, appends the cost and tail-latency summary table to `$GITHUB_STEP_SUMMARY`, exposes the structured report path via `report-json`, and fails the workflow with exit code `3` or `4` when a pull request exceeds your cost or `p95` budget.
+
 ## Accepted Attribute Names
 
 The current OpenTelemetry GenAI names are read first, then older and third party names, so mixed fleets report together:

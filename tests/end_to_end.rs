@@ -409,5 +409,52 @@ fn metrics_route_and_cli_flag_serve_prometheus_text() {
     let text = String::from_utf8_lossy(&out.stdout);
     assert!(text.starts_with("# HELP pyraqon_calls_total"));
     assert!(text.contains("pyraqon_cost_usd{provider=\"acme\",model=\"acme-large\"} 0.021000"));
+    let fmt_prom = bin()
+        .args([
+            "report",
+            traces.to_str().unwrap(),
+            "--prices",
+            prices.to_str().unwrap(),
+            "--format",
+            "prometheus",
+        ])
+        .output()
+        .unwrap();
+    assert_eq!(fmt_prom.stdout, out.stdout);
     std::fs::remove_dir_all(&dir).ok();
+}
+
+#[test]
+fn action_yml_only_passes_flags_the_cli_knows() {
+    let action = std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/action.yml"))
+        .expect("action.yml");
+    let help = bin().arg("--help").output().unwrap();
+    let help = String::from_utf8_lossy(&help.stdout).to_string();
+    let mut seen = 0;
+    for word in action.split(|c: char| !(c == '-' || c.is_ascii_alphanumeric())) {
+        if word.starts_with("--") && word.len() > 2 {
+            if ["--locked", "--git", "--tag", "--branch"].contains(&word) {
+                continue;
+            }
+            seen += 1;
+            assert!(
+                help.contains(word),
+                "action.yml uses {word}, missing from --help"
+            );
+        }
+    }
+    assert!(
+        seen >= 5,
+        "expected the action to pass several flags, saw {seen}"
+    );
+    assert!(
+        !action.contains("llmprof"),
+        "stale binary name in action.yml"
+    );
+    for input in ["traces", "prices", "max-cost-usd", "max-p95-ms", "group-by"] {
+        assert!(
+            action.contains(&format!("  {input}:")),
+            "input {input} missing"
+        );
+    }
 }
