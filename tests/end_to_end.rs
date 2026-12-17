@@ -203,7 +203,7 @@ fn cli_budget_gates_set_exit_codes() {
     assert!(help.status.success());
     assert!(String::from_utf8_lossy(&help.stdout).contains("USAGE"));
     let ver = bin().arg("--version").output().unwrap();
-    assert!(String::from_utf8_lossy(&ver.stdout).starts_with("pyraqon 0.2.0"));
+    assert!(String::from_utf8_lossy(&ver.stdout).starts_with("pyraqon 1.1.0"));
 
     let bad = bin().args(["report", t, "--bogus"]).output().unwrap();
     assert_eq!(bad.status.code(), Some(1));
