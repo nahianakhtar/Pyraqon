@@ -165,6 +165,40 @@ fn cli_budget_gates_set_exit_codes() {
         .unwrap();
     assert!(String::from_utf8_lossy(&csv.stdout).starts_with("provider,model,"));
 
+    let format_csv = bin()
+        .args(["report", t, "--prices", p, "--format", "csv"])
+        .output()
+        .unwrap();
+    assert!(format_csv.status.success());
+    assert_eq!(format_csv.stdout, csv.stdout);
+    let csv_text = String::from_utf8_lossy(&csv.stdout).into_owned();
+    let mut lines = csv_text.lines();
+    assert_eq!(
+        lines.next(),
+        Some("provider,model,calls,errors,input,output,cache_read,cache_write,reasoning,cache_hit_ratio,cost_usd,p50_ms,p95_ms,p99_ms,ttfc_p95_ms")
+    );
+    for line in lines {
+        let cost = line.split(',').nth(10).unwrap();
+        let (_, frac) = cost.split_once('.').unwrap();
+        assert_eq!(frac.len(), 6, "cost_usd {cost} should have six decimals");
+    }
+
+    let json = bin()
+        .args(["report", t, "--prices", p, "--json"])
+        .output()
+        .unwrap();
+    let format_json = bin()
+        .args(["report", t, "--prices", p, "--format", "json"])
+        .output()
+        .unwrap();
+    assert_eq!(format_json.stdout, json.stdout);
+
+    let bad_format = bin()
+        .args(["report", t, "--format", "parquet"])
+        .output()
+        .unwrap();
+    assert_eq!(bad_format.status.code(), Some(1));
+
     let help = bin().arg("--help").output().unwrap();
     assert!(help.status.success());
     assert!(String::from_utf8_lossy(&help.stdout).contains("USAGE"));

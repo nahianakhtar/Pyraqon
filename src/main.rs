@@ -15,6 +15,7 @@ USAGE:
 Trace files may be OTLP JSON, JSON lines (Collector file exporter), or OTLP protobuf.
 Use - to read from standard input. --group-by splits every row by a span attribute
 (for example app.feature or gen_ai.operation.name, or span.name); calls without it go in (none).
+--format csv is the same as --csv, and --format json is the same as --json.
 
 EXIT CODES:
   0 ok   1 usage or input error   3 cost budget exceeded   4 p95 latency budget exceeded";
@@ -68,6 +69,16 @@ fn parse_args(args: &[String]) -> Result<Opts, String> {
             "--addr" => o.addr = val("--addr")?,
             "--allow-remote" => o.allow_remote = true,
             "--group-by" => o.group_by = Some(val("--group-by")?),
+            "--format" => match val("--format")?.as_str() {
+                "csv" => o.csv = true,
+                "json" => o.json = true,
+                "table" => {}
+                other => {
+                    return Err(format!(
+                        "unknown --format {other} (expected table, json or csv)"
+                    ))
+                }
+            },
             "-h" | "--help" => o.cmd = "help".into(),
             s if s.starts_with("--") => return Err(format!("unknown flag {s}")),
             s => o.files.push(s.to_string()),

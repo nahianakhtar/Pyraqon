@@ -34,6 +34,12 @@ pyraqon report traces.json --prices prices.csv --group-by app.feature
 pyraqon serve --prices prices.csv
 ```
 
+For a spreadsheet, write the summary as CSV. `--format csv` is the same as `--csv`; the columns stay in a fixed order and `cost_usd` always has six decimals.
+
+```bash
+pyraqon report traces.json --prices prices.csv --format csv > summary.csv
+```
+
 Both `application/x-protobuf` and `application/json` OTLP bodies decode identically on loopback `127.0.0.1:4318`.
 
 ### 3. Enforce CI Spend and Latency Gates
