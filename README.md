@@ -29,9 +29,9 @@ example-small-*,0.25,1.25,0.025,0.3125
 ### 2. Profile Trace Files or Live OTLP Streams
 
 ```bash
-pyraqon report traces.json --prices prices.csv
-pyraqon report traces.json --prices prices.csv --group-by app.feature
-pyraqon serve --prices prices.csv
+pyraqon report traces.json --prices builtin
+pyraqon report traces.json.gz --prices prices.csv --group-by app.feature
+pyraqon serve --prices builtin
 ```
 
 For a spreadsheet, write the summary as CSV. `--format csv` is the same as `--csv`; the columns stay in a fixed order and `cost_usd` always has six decimals.
@@ -40,7 +40,7 @@ For a spreadsheet, write the summary as CSV. `--format csv` is the same as `--cs
 pyraqon report traces.json --prices prices.csv --format csv > summary.csv
 ```
 
-Both `application/x-protobuf` and `application/json` OTLP bodies decode identically on loopback `127.0.0.1:4318`.
+Both `application/x-protobuf` and `application/json` OTLP bodies (plain or `Content-Encoding: gzip`) decode identically on loopback `127.0.0.1:4318`. Pass `--prices builtin` to use the embedded verified frontier catalog (`prices.verified.csv`) without maintaining a manual CSV.
 
 ### 3. Export Prometheus Metrics
 
@@ -69,8 +69,8 @@ pyraqon report traces.json --prices prices.csv --max-cost-usd 2.50 --max-p95-ms 
 ```yaml
 - uses: nahianakhtar/Pyraqon@main
   with:
-    traces: traces.json
-    prices: prices.csv
+    traces: traces.json.gz
+    prices: builtin         # or path to your custom prices.csv
     max-cost-usd: "2.50"
     max-p95-ms: "4000"
     group-by: app.feature

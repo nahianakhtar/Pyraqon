@@ -8,14 +8,15 @@ use std::sync::{Arc, Mutex};
 const USAGE: &str = "pyraqon: cost, latency and cache profiler for OpenTelemetry GenAI traces
 
 USAGE:
-  pyraqon report <trace files...> [--prices prices.csv] [--json | --csv | --prometheus]
+  pyraqon report <trace files...> [--prices prices.csv | builtin] [--json | --csv | --prometheus]
                  [--max-cost-usd 25.00] [--max-p95-ms 4000] [--group-by ATTRIBUTE]
-  pyraqon serve  [--addr 127.0.0.1:4318] [--prices prices.csv] [--allow-remote]
+  pyraqon serve  [--addr 127.0.0.1:4318] [--prices prices.csv | builtin] [--allow-remote]
 
-Trace files may be OTLP JSON, JSON lines (Collector file exporter), or OTLP protobuf.
-Use - to read from standard input. --group-by splits every row by a span attribute
-(for example app.feature or gen_ai.operation.name, or span.name); calls without it go in (none).
---format csv|json|prometheus|table selects the output format (default: table).
+Trace files may be OTLP JSON, JSON lines (Collector file exporter), or OTLP protobuf,
+optionally gzip compressed (.gz). Pass --prices builtin to use the embedded verified
+frontier model price catalog. Use - to read from standard input. --group-by splits every
+row by a span attribute (for example app.feature or gen_ai.operation.name, or span.name);
+calls without it go in (none). --format csv|json|prometheus|table selects the output format (default: table).
 
 EXIT CODES:
   0 ok   1 usage or input error   3 cost budget exceeded   4 p95 latency budget exceeded";
@@ -92,7 +93,8 @@ fn parse_args(args: &[String]) -> Result<Opts, String> {
 }
 
 fn load_prices(path: &Option<String>) -> Result<PriceTable, String> {
-    match path {
+    match path.as_deref() {
+        Some("builtin") => Ok(PriceTable::verified_builtin()),
         Some(p) => {
             let text = std::fs::read_to_string(p).map_err(|e| format!("read {p}: {e}"))?;
             PriceTable::parse(&text)

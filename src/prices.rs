@@ -12,6 +12,9 @@
 
 use crate::money::parse_usd_micros;
 
+/// Verified frontier LLM pricing snapshot embedded for `--prices builtin`.
+pub const VERIFIED_PRICES_CSV: &str = include_str!("../prices.verified.csv");
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct Price {
     pub input: u64,
@@ -27,6 +30,11 @@ pub struct PriceTable {
 }
 
 impl PriceTable {
+    /// Parse the embedded `prices.verified.csv` snapshot.
+    pub fn verified_builtin() -> Self {
+        Self::parse(VERIFIED_PRICES_CSV).expect("embedded prices.verified.csv must parse")
+    }
+
     pub fn parse(csv: &str) -> Result<Self, String> {
         let mut t = PriceTable::default();
         let mut header_seen = false;
@@ -121,5 +129,18 @@ mod tests {
     fn rejects_bad_numbers() {
         assert!(PriceTable::parse("m,abc,1").is_err());
         assert!(PriceTable::parse("m,1").is_err());
+    }
+
+    #[test]
+    fn verified_builtin_catalog_parses_and_matches_frontier_models() {
+        let t = PriceTable::verified_builtin();
+        assert!(!t.is_empty());
+        assert_eq!(t.lookup("claude-sonnet-4.6").unwrap().input, 3_000_000);
+        assert_eq!(
+            t.lookup("anthropic/claude-sonnet-4.6").unwrap().cache_read,
+            300_000
+        );
+        assert_eq!(t.lookup("gpt-4o").unwrap().output, 10_000_000);
+        assert_eq!(t.lookup("gemini-2.5-pro-preview").unwrap().input, 1_250_000);
     }
 }

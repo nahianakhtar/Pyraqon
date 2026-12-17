@@ -1,5 +1,6 @@
 //! pyraqon: exact cost, latency and prompt cache profiling for OpenTelemetry GenAI traces.
 
+pub mod gzip;
 pub mod money;
 pub mod otlp_json;
 pub mod otlp_proto;
@@ -10,7 +11,10 @@ pub mod span;
 
 use span::{calls_from_spans_grouped, LlmCall};
 
-/// Read a trace file in any supported form: OTLP JSON, JSON lines, or protobuf.
+/// Largest trace file accepted after gzip expansion (1 GiB).
+const MAX_FILE_BYTES: usize = 1 << 30;
+
+/// Read a trace file in any supported form: OTLP JSON, JSON lines, or protobuf, optionally gzip compressed.
 pub fn calls_from_bytes(bytes: &[u8]) -> Result<Vec<LlmCall>, String> {
     calls_from_bytes_grouped(bytes, None)
 }
@@ -20,6 +24,13 @@ pub fn calls_from_bytes_grouped(
     bytes: &[u8],
     group_by: Option<&str>,
 ) -> Result<Vec<LlmCall>, String> {
+    let unzipped;
+    let bytes = if gzip::is_gzip(bytes) {
+        unzipped = gzip::decompress(bytes, MAX_FILE_BYTES)?;
+        &unzipped[..]
+    } else {
+        bytes
+    };
     let first = bytes.iter().find(|b| !b.is_ascii_whitespace()).copied();
     let spans = match (first, std::str::from_utf8(bytes)) {
         (Some(b'{') | Some(b'['), Ok(text)) => otlp_json::parse_text(text)?,

@@ -245,15 +245,71 @@ fn receiver_accepts_protobuf_and_json_then_reports() {
     );
     assert!(http(&addr, jreq.as_bytes()).contains("{}"));
 
-    let gz = "POST /v1/traces HTTP/1.1\r\nContent-Type: application/x-protobuf\r\nContent-Encoding: gzip\r\nContent-Length: 0\r\n\r\n";
-    assert!(http(&addr, gz.as_bytes()).starts_with("HTTP/1.1 415"));
+    let bad_gz = "POST /v1/traces HTTP/1.1\r\nContent-Type: application/x-protobuf\r\nContent-Encoding: gzip\r\nContent-Length: 0\r\n\r\n";
+    assert!(http(&addr, bad_gz.as_bytes()).starts_with("HTTP/1.1 400"));
+
+    let br = "POST /v1/traces HTTP/1.1\r\nContent-Type: application/x-protobuf\r\nContent-Encoding: br\r\nContent-Length: 0\r\n\r\n";
+    assert!(http(&addr, br.as_bytes()).starts_with("HTTP/1.1 415"));
+
+    let gz_body = stored_gzip(&proto_doc());
+    let mut gz_req = format!(
+        "POST /v1/traces HTTP/1.1\r\nContent-Type: application/x-protobuf\r\nContent-Encoding: gzip\r\nContent-Length: {}\r\n\r\n",
+        gz_body.len()
+    )
+    .into_bytes();
+    gz_req.extend_from_slice(&gz_body);
+    assert!(http(&addr, &gz_req).starts_with("HTTP/1.1 200"));
 
     let rep = http(&addr, b"GET /report HTTP/1.1\r\n\r\n");
     let json_part = rep.split("\r\n\r\n").nth(1).unwrap();
     let v: serde_json::Value = serde_json::from_str(json_part).unwrap();
-    assert_eq!(v["total_calls"], 4);
-    assert_eq!(v["total_cost_usd"], "0.043000");
+    assert_eq!(v["total_calls"], 6);
+    assert_eq!(v["total_cost_usd"], "0.064500");
     assert!(http(&addr, b"GET /nope HTTP/1.1\r\n\r\n").starts_with("HTTP/1.1 404"));
+}
+
+fn stored_gzip(raw: &[u8]) -> Vec<u8> {
+    assert!(raw.len() <= u16::MAX as usize);
+    let mut out = vec![0x1f, 0x8b, 0x08, 0x00, 0, 0, 0, 0, 0, 0xff];
+    out.push(0x01); // BFINAL=1, BTYPE=00 (stored)
+    let len = raw.len() as u16;
+    out.extend_from_slice(&len.to_le_bytes());
+    out.extend_from_slice(&(!len).to_le_bytes());
+    out.extend_from_slice(raw);
+    out.extend_from_slice(&pyraqon::gzip::crc32(raw).to_le_bytes());
+    out.extend_from_slice(&(raw.len() as u32).to_le_bytes());
+    out
+}
+
+#[test]
+fn cli_reads_gzipped_trace_files_and_builtin_verified_prices() {
+    let dir = std::env::temp_dir().join(format!("pyraqon-gz-builtin-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let gz_trace = dir.join("traces.json.gz");
+    let doc = r#"{"resourceSpans":[{"scopeSpans":[{"spans":[
+      {"name":"chat claude","startTimeUnixNano":"0","endTimeUnixNano":"500000000",
+       "attributes":[
+        {"key":"gen_ai.provider.name","value":{"stringValue":"anthropic"}},
+        {"key":"gen_ai.request.model","value":{"stringValue":"claude-sonnet-4.6"}},
+        {"key":"gen_ai.usage.input_tokens","value":{"intValue":"1000000"}},
+        {"key":"gen_ai.usage.output_tokens","value":{"intValue":"100000"}}]}
+    ]}]}]}"#;
+    std::fs::write(&gz_trace, stored_gzip(doc.as_bytes())).unwrap();
+    let out = bin()
+        .args([
+            "report",
+            gz_trace.to_str().unwrap(),
+            "--prices",
+            "builtin",
+            "--json",
+        ])
+        .output()
+        .unwrap();
+    assert!(out.status.success());
+    let v: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+    // 1M input * $3.00 + 0.1M output * $15.00 = $4.500000
+    assert_eq!(v["total_cost_usd"], "4.500000");
+    std::fs::remove_dir_all(&dir).ok();
 }
 
 fn tagged_doc() -> String {
