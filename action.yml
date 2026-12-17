@@ -8,8 +8,9 @@ inputs:
     description: Trace file paths, separated by spaces or newlines.
     required: true
   prices:
-    description: Path to the price CSV.
-    required: true
+    description: Path to a price CSV, or builtin to use Pyraqon's embedded verified frontier price catalog.
+    required: false
+    default: builtin
   max-cost-usd:
     description: Fail with exit code 3 when total cost is above this many USD.
     required: false
