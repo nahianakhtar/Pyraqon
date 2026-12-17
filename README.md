@@ -36,6 +36,14 @@ pyraqon serve --prices prices.csv
 
 Both `application/x-protobuf` and `application/json` OTLP bodies decode identically on loopback `127.0.0.1:4318`.
 
+Request bodies sent with `Content-Encoding: gzip` are accepted, so an OpenTelemetry Collector `otlphttp` exporter can point at `pyraqon serve` with its default compression. A body that expands past 32 MiB is refused. `report` also reads `.gz` trace files, such as Collector file exporter output compressed with `gzip`:
+
+```bash
+pyraqon report traces.jsonl.gz --prices prices.csv
+```
+
+Other encodings such as `br` or `zstd` get a 415 reply.
+
 ### 3. Enforce CI Spend and Latency Gates
 
 ```bash

@@ -176,6 +176,40 @@ fn cli_budget_gates_set_exit_codes() {
     std::fs::remove_dir_all(&dir).ok();
 }
 
+/// Wrap bytes in a gzip container using one stored deflate block (inputs under 64 KiB).
+fn gzip_stored(data: &[u8]) -> Vec<u8> {
+    let len = data.len() as u16;
+    let mut v = vec![0x1f, 0x8b, 8, 0, 0, 0, 0, 0, 0, 255, 1];
+    v.extend_from_slice(&len.to_le_bytes());
+    v.extend_from_slice(&(!len).to_le_bytes());
+    v.extend_from_slice(data);
+    v.extend_from_slice(&pyraqon::gzip::crc32(data).to_le_bytes());
+    v.extend_from_slice(&(data.len() as u32).to_le_bytes());
+    v
+}
+
+#[test]
+fn cli_reads_gzip_trace_files() {
+    let dir = std::env::temp_dir().join(format!("pyraqon-gz-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let traces = dir.join("t.json.gz");
+    let prices = dir.join("p.csv");
+    std::fs::write(&traces, gzip_stored(json_doc().as_bytes())).unwrap();
+    std::fs::write(&prices, PRICES).unwrap();
+    let out = bin()
+        .args([
+            "report",
+            traces.to_str().unwrap(),
+            "--prices",
+            prices.to_str().unwrap(),
+        ])
+        .output()
+        .unwrap();
+    assert!(out.status.success());
+    assert!(String::from_utf8_lossy(&out.stdout).contains("total cost $0.021500"));
+    std::fs::remove_dir_all(&dir).ok();
+}
+
 fn http(addr: &str, req: &[u8]) -> String {
     let mut s = TcpStream::connect(addr).unwrap();
     s.write_all(req).unwrap();
@@ -211,14 +245,26 @@ fn receiver_accepts_protobuf_and_json_then_reports() {
     );
     assert!(http(&addr, jreq.as_bytes()).contains("{}"));
 
-    let gz = "POST /v1/traces HTTP/1.1\r\nContent-Type: application/x-protobuf\r\nContent-Encoding: gzip\r\nContent-Length: 0\r\n\r\n";
-    assert!(http(&addr, gz.as_bytes()).starts_with("HTTP/1.1 415"));
+    // Gzip bodies (the Collector's otlphttp default) are accepted and counted.
+    let gz_body = gzip_stored(json_doc().as_bytes());
+    let mut gz_req = format!(
+        "POST /v1/traces HTTP/1.1\r\nContent-Type: application/json\r\nContent-Encoding: gzip\r\nContent-Length: {}\r\n\r\n",
+        gz_body.len()
+    )
+    .into_bytes();
+    gz_req.extend_from_slice(&gz_body);
+    assert!(http(&addr, &gz_req).starts_with("HTTP/1.1 200"));
+
+    let bad = "POST /v1/traces HTTP/1.1\r\nContent-Type: application/x-protobuf\r\nContent-Encoding: gzip\r\nContent-Length: 0\r\n\r\n";
+    assert!(http(&addr, bad.as_bytes()).starts_with("HTTP/1.1 400"));
+    let br = "POST /v1/traces HTTP/1.1\r\nContent-Type: application/x-protobuf\r\nContent-Encoding: br\r\nContent-Length: 0\r\n\r\n";
+    assert!(http(&addr, br.as_bytes()).starts_with("HTTP/1.1 415"));
 
     let rep = http(&addr, b"GET /report HTTP/1.1\r\n\r\n");
     let json_part = rep.split("\r\n\r\n").nth(1).unwrap();
     let v: serde_json::Value = serde_json::from_str(json_part).unwrap();
-    assert_eq!(v["total_calls"], 4);
-    assert_eq!(v["total_cost_usd"], "0.043000");
+    assert_eq!(v["total_calls"], 6);
+    assert_eq!(v["total_cost_usd"], "0.064500");
     assert!(http(&addr, b"GET /nope HTTP/1.1\r\n\r\n").starts_with("HTTP/1.1 404"));
 }
 
